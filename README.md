@@ -126,7 +126,7 @@ never go into the repository.
 
 ## Credits and licence
 
-YANKI by Anıl Öner (azmore). Built on [fm1-base](https://github.com/charlesvestal/fm1-base) by Charles Vestal and
+YANKI by Anıl Öner. Built on [fm1-base](https://github.com/charlesvestal/fm1-base) by Charles Vestal and
 [felucca-bsp](https://github.com/hugelton/felucca-bsp) by Leo Kuroshita (MPL-2.0). The SMK-37 board layer follows
 the [fm1-to-smk37 port kit](https://github.com/genkigenki/fm1-to-smk37) by genkigenki. The filter after
 V. Zavalishin's *The Art of VA Filter Design*.

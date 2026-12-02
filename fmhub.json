@@ -1,6 +1,6 @@
 {
   "what": "A mono synth with a dirty space delay that runs away, and 16 machine effects: hum, coil whine, brownouts, packet loss, a vocoder ghost, a markov echo, a mimic. Locks to a BPM, a MIDI clock and a key. A Nokia LCD in a server rack. Every sound is synthesized.",
-  "author": "Anıl Öner (azmore)",
+  "author": "Anıl Öner",
   "kinds": "synth",
   "image": "docs/img/screen.png",
   "color": "#FF6E28",
