@@ -85,7 +85,11 @@ int main(int argc, char **argv)
     const char *dir = argc > 1 ? argv[1] : ".";
     int f;
     char name[64];
-    for (f = 0; f < FX_N; f++) {
+    /* in the banks' order: A FREE 1-8, B TEMPO 1-8 (as the keyboard starts) */
+    static const int ORDER[FX_N] = {FX_HUM, FX_WHINE, FX_BROWNOUT, FX_DRIFT, FX_GHOST, FX_RESON, FX_BITROT, FX_MIMIC,
+                                    FX_GLITCH, FX_UNDERRUN, FX_FAN, FX_PACKET, FX_DOPPLER, FX_MARKOV, FX_EMI, FX_SHEPARD};
+    for (int o = 0; o < FX_N; o++) {
+        f = ORDER[o];
         memset(&P, 0, sizeof P);
         P.lfo_rate = 0.4f; P.cutoff = 0.6f; P.peak = 0.4f; P.dly_time = 0.4f; P.dly_fb = 0.35f;
         P.dly_level = 0.25f; P.env = 0.4f; P.time_mul = 1.0f; P.detune = 0.08f;
@@ -95,7 +99,7 @@ int main(int argc, char **argv)
         fx_tempo(120.0f, 0.25f);                   /* 120 BPM, a 1/16 grid */
         for (int s = 0; s < FX_SLOTS; s++)
             fx_slot(s, s);
-        snprintf(name, sizeof name, "fx%c%d-%s", f < 8 ? 'a' : 'b', f % 8 + 1, FX_SHORT[f]);
+        snprintf(name, sizeof name, "fx%c%d-%s", o < 8 ? 'a' : 'b', o % 8 + 1, FX_SHORT[f]);
         for (char *c = name; *c; c++) *c = (*c >= 'A' && *c <= 'Z') ? *c + 32 : *c;
         wav_open(dir, name);
         cur = -1; amt = 0; ext = 0;
