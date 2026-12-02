@@ -253,7 +253,7 @@ void yk_render(float *out, uint32_t n)
         v.s_lvl += (lvl_tgt - v.s_lvl) * 0.002f;
         v.s_dry += (dry_tgt - v.s_dry) * 0.002f;
         meter = fm_maxf(meter, fm_fabsf(r));
-        out[i] = fm_tanhf((y * v.s_dry + r * v.s_lvl) * 1.3f);
+        out[i] = fm_flush(fm_tanhf((y * v.s_dry + r * v.s_lvl) * 1.3f));
     }
     v.meter = meter;
 }

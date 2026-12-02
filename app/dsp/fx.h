@@ -1,0 +1,34 @@
+/* SPDX-License-Identifier: MPL-2.0
+ * Copyright (C) 2026 Anıl Alper Öner */
+/* YANKI's machine effects: 16 slots (two banks of 8) after the voice and its delay, in slot order. Each slot holds
+ * one effect (each effect in one slot at most), is on or off, has an amount (its knob, 0..1) and an extreme (its
+ * lower pad held: the effect at its edge, the pad's velocity how far). Plain C, no platform, mono at YK_FS. */
+#pragma once
+#include <stdint.h>
+
+enum {
+    /* FX A: the machine's insides */
+    FX_HUM, FX_WHINE, FX_BROWNOUT, FX_FAN, FX_EMI, FX_DRIFT, FX_PACKET, FX_UNDERRUN,
+    /* FX B (to come): the room and the mind */
+    FX_GHOST, FX_GLITCH, FX_RESON, FX_DOPPLER, FX_BITROT, FX_MARKOV, FX_MIMIC, FX_SHEPARD,
+    FX_N
+};
+#define FX_SLOTS 16
+#define FX_NONE 0xFF
+
+extern const char *const FX_NAME[FX_N];      /* "GROUND HUM" .. */
+extern const char *const FX_SHORT[FX_N];     /* 8 characters at most: "HUM" .. */
+extern const char *const FX_KNOB[FX_N];      /* what its knob is: "LEVEL", "RPM" .. */
+extern const uint32_t FX_RGB[FX_N];          /* its pad colour */
+int fx_ready(int fx);                        /* made yet (FX B: not in this version) */
+
+#define FX_POOL_CELLS 32768u                 /* the effects' buffers: 16-bit cells (64 KB, in the pool) */
+void fx_init(int16_t *pool);
+void fx_slot(int slot, int fx);              /* which effect a slot holds (FX_NONE: empty) */
+void fx_set(int slot, int on, float amount, float extreme);   /* extreme 0..1 (0: the pad up) */
+void fx_note(int note, int vel);             /* a note began (EMI wakes up, the log hears it) */
+void fx_render(float *buf, uint32_t n);      /* in place */
+void fx_panic(void);
+float fx_activity(int slot);                 /* 0..1: how hard the slot works now (the screen) */
+uint32_t fx_events(void);                    /* bits of things that happened since the last call (FXE_*) */
+enum { FXE_UNDERRUN = 1u, FXE_PACKET = 2u, FXE_SAG = 4u, FXE_EMI = 8u };

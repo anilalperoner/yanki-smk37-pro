@@ -1,34 +1,57 @@
 /* SPDX-License-Identifier: MPL-2.0
  * Copyright (C) 2026 Anıl Alper Öner */
-/* YANKI on the M-VAVE SMK-37 Pro: the controls, the screen and the lights around the engine (dsp/yk.c).
- *   keys        mono, the last one pressed plays (let go: back to the one still held), velocity to level and envelope
- *   K1..K8      PITCH, LFO RATE, LFO AMOUNT, CUTOFF, PEAK, DELAY TIME, FEEDBACK, GLIDE (SCALE held: fine steps)
- *   faders      DELAY LEVEL, ENVELOPE, DETUNE, MASTER (dB: bottom silent, then -60 .. 0)
- *   wheels      PITCH bends +-2 semitones; MOD adds to the LFO amount
- *   buttons     OCTAVE- / +, PATCH the wave (SAW, SQUARE, BOTH), CHORD the LFO's shape (TRI / SQUARE), NOTE REPEAT its
- *               target (PITCH / FILTER), SEQ PLAY clears the delay, SCALE fine steps and latches pads, KNOB BANK
- *               teaches the pitch wheel (three presses: at rest, full down, full up; saved)
- *   pads        live effects while held (velocity sets how much), SCALE + pad latches one
+/* YANKI on the M-VAVE SMK-37 Pro: the controls, the screen and the lights around the voice (dsp/yk.c) and the
+ * machine effects (dsp/fx.c). YANKI.md has the whole map; in short:
+ *   keys          mono, the last pressed plays, velocity to level and envelope
+ *   KNOB BANK     the knobs' bank: SYNTH, FX A, FX B (held while a knob turns: that knob is SYNTH's, for a moment)
+ *                 SCALE + KNOB BANK teaches the pitch wheel (three presses: at rest, full down, full up)
+ *   SYNTH bank    K1..K8 PITCH, LFO RATE, LFO AMOUNT, CUTOFF, PEAK, DELAY TIME, FEEDBACK, GLIDE; the 16 pads live
+ *   FX banks      a column each: the knob the slot's amount, the top pad on / off (held while the knob turns: which
+ *                 effect the slot holds), the lower pad the effect at its edge while held (velocity: how far)
+ *   faders        FADER BANK 1: D.LEVEL, CUTOFF, PAN, MASTER; 2: ENV, DETUNE, FX MIX, MASTER (a fader takes over
+ *                 when it passes its value); MASTER is fader 4 in dB always
+ *   buttons       OCTAVE -/+, PATCH the wave, CHORD the LFO's shape, NOTE REPEAT its target, SEQ PLAY clears the
+ *                 delay, SCALE fine steps / latches a pad
+ * The screen: a Nokia LCD in a server rack. The output's scope behind everything, the bank in front, a log of what
+ * the machine does at the bottom (it takes the screen when nothing is touched), a boot at power-on.
  * Part of the unity build (device/unity.c, host/plat_host.c), after the platform: gfx.c is in scope. */
 #include "fastmath.h"
 #include "dsp/yk.h"
+#include "dsp/fx.h"
 
-#define SET_MAGIC 0x594B4931u            /* "YKI1": the settings record */
+#define SET_MAGIC 0x594B4932u            /* "YKI2": the settings record */
 typedef struct {
     uint32_t magic;
-    int16_t pw_lo, pw_c, pw_hi;          /* the pitch wheel as taught (KNOB BANK x3); 0: not taught */
+    int16_t pw_lo, pw_c, pw_hi;          /* the pitch wheel as taught (SCALE + KNOB BANK x3); 0: not taught */
     int16_t rsv;
+    uint8_t slot_fx[FX_SLOTS];           /* which effect each slot holds */
 } settings_t;
 static settings_t set;
 
-/* ------------------------------------------------------------------ the knobs' values --- */
+/* ------------------------------------------------------------------ the values --- */
 enum { KN_PITCH, KN_LRATE, KN_LAMT, KN_CUT, KN_PEAK, KN_DTIME, KN_FB, KN_GLIDE, NKNOB };
 static const char *const KNOB_NAME[NKNOB] = {"PITCH", "LFO RATE", "LFO AMT", "CUTOFF", "PEAK", "D.TIME", "FEEDBK",
                                              "GLIDE"};
 static float knob[NKNOB] = {0.0f, 0.45f, 0.0f, 0.62f, 0.35f, 0.45f, 0.40f, 0.0f};   /* PITCH in semitones */
-enum { FD_DLVL, FD_ENV, FD_DET, FD_MASTER, NFAD };
-static const char *const FAD_NAME[NFAD] = {"D.LEVEL", "ENV", "DETUNE", "MASTER"};
-static float fad[NFAD] = {0.35f, 0.35f, 0.0f, 0.0f};
+
+enum { BANK_SYNTH, BANK_FXA, BANK_FXB, NBANK };
+static const char *const BANK_NAME[NBANK] = {"SYNTH", "FX A", "FX B"};
+static uint8_t bank;
+
+/* the effects' slots: 0..7 FX A's columns, 8..15 FX B's */
+static float slot_amt[FX_SLOTS] = {0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f,
+                                   0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f};
+static uint16_t slot_on;
+static float slot_ext[FX_SLOTS];
+static float fx_mix = 1.0f;              /* the effects' wet (fader bank 2, fader 3) */
+
+/* the faders: two banks; fader 4 is MASTER in both */
+enum { FV_DLVL, FV_CUT, FV_PAN, FV_ENV, FV_DET, FV_FXMIX, NFV };
+static const char *const FV_NAME[NFV] = {"D.LEVEL", "CUTOFF", "PAN", "ENV", "DETUNE", "FX MIX"};
+static const uint8_t FADER_OF[2][3] = {{FV_DLVL, FV_CUT, FV_PAN}, {FV_ENV, FV_DET, FV_FXMIX}};
+static float fv[NFV] = {0.35f, 0.62f, 0.5f, 0.35f, 0.0f, 1.0f};
+static uint8_t fbank;
+static uint8_t f_armed[3] = {1, 1, 1};   /* the fader moves the value (0: waits to pass it, after FADER BANK) */
 static int16_t master_x10 = -120;        /* MASTER in tenths of a dB, MASTER_OFF silent; until fader 4 is read */
 #define MASTER_OFF (-999)
 
@@ -40,7 +63,7 @@ static struct {
     float bend, mod;
 } st = {0, YK_WAVE_SAW, YK_LFO_TRI, YK_TO_PITCH, 0, 0.0f, 0.0f};
 
-/* ------------------------------------------------------------------ the pads --- */
+/* ------------------------------------------------------------------ the SYNTH bank's pads --- */
 enum { PD_THROW, PD_FREEZE, PD_FBMAX, PD_HALF, PD_DOUBLE, PD_DRYKILL, PD_LFOMAX, PD_CLEAR,
        PD_FDOWN, PD_FUP, PD_PEAKMAX, PD_OCTDN, PD_OCTUP, PD_OCT2, PD_SYNC, PD_GLIDEMAX };
 static const char *const PAD_NAME[16] = {"THROW", "FREEZE", "FB MAX", "TIME 1/2", "TIME X2", "DRY KILL", "LFO MAX",
@@ -49,7 +72,7 @@ static const char *const PAD_NAME[16] = {"THROW", "FREEZE", "FB MAX", "TIME 1/2"
 static const uint32_t PAD_RGB[16] = {0x00A0FFu, 0x40E0FFu, 0x2040FFu, 0x00FFC0u, 0x0080A0u, 0x8040FFu, 0xC000FFu,
                                      0xFFFFFFu, 0xFF4000u, 0xFFB000u, 0xFF0030u, 0xFFE000u, 0xFFE000u, 0xFF9000u,
                                      0xC000FFu, 0x40FF40u};
-static uint32_t pads_on;                 /* held or latched (the effect is on) */
+static uint32_t pads_on;                 /* the SYNTH bank's: held or latched */
 static uint16_t pads_latched;
 static uint8_t pad_vel[16];
 
@@ -68,14 +91,15 @@ static void ev_push(int note, int vel, int on)
     ev_w = w + 1u;
 }
 
-/* mono, the last pressed wins: the notes held in the order they came (keys and MIDI alike) */
 static uint8_t held[16];
 static uint32_t nheld;
 static volatile int32_t note_now = -1;   /* the note playing (the screen), -1 none */
+static uint8_t vel_now;
+static void log_note(int note, int vel);
 static void mono_on(int note, int vel)
 {
     uint32_t i, j;
-    for (i = j = 0; i < nheld; i++)      /* (again: to the top) */
+    for (i = j = 0; i < nheld; i++)
         if (held[i] != note)
             held[j++] = held[i];
     nheld = j;
@@ -86,7 +110,9 @@ static void mono_on(int note, int vel)
     }
     held[nheld++] = (uint8_t)note;
     note_now = note;
+    vel_now = (uint8_t)vel;
     ev_push(note, vel, 1);
+    log_note(note, vel);
 }
 static void mono_off(int note)
 {
@@ -97,8 +123,8 @@ static void mono_off(int note)
             held[j++] = held[i];
     nheld = j;
     if (note != top)
-        return;                          /* not the one playing */
-    if (nheld) {                         /* back to the one held before: legato, no new envelope */
+        return;
+    if (nheld) {                         /* back to the one held before: legato */
         note_now = held[nheld - 1u];
         ev_push(held[nheld - 1u], 100, 1);
     } else {
@@ -108,9 +134,19 @@ static void mono_off(int note)
 }
 
 static int16_t dly_buf[YK_DLY_LEN] PLAT_POOL;
-static float rbuf[APP_BLOCK];
+static int16_t fx_pool[FX_POOL_CELLS] PLAT_POOL;
+static float rbuf[APP_BLOCK], dbuf[APP_BLOCK];
 static volatile yk_params_t prm;         /* the UI's, read once a block */
+static volatile float fxp_amt[FX_SLOTS], fxp_ext[FX_SLOTS], fxp_mix = 1.0f, pan_l = 0.7071f, pan_r = 0.7071f;
+static volatile uint16_t fxp_on;
+static volatile uint8_t fxp_slot[FX_SLOTS], fxp_dirty = 1;
 static float gain_now;
+
+/* the scope: the output, every 2nd sample, for the screen */
+#define SCOPE_N 1024u
+static int8_t scope[SCOPE_N];
+static volatile uint32_t scope_w;
+static volatile float out_peak;
 
 static void midi_in(void)                /* audio interrupt: notes from USB play the voice too */
 {
@@ -127,40 +163,57 @@ static void midi_in(void)                /* audio interrupt: notes from USB play
 
 void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
 {
-    uint32_t i, done = 0;
+    uint32_t i, done = 0, sw = scope_w;
+    int s;
     yk_params_t p;
-    float g = (float)master_q12 * (8300000.0f / 4096.0f);
+    float g = (float)master_q12 * (8300000.0f / 4096.0f), pk = out_peak * 0.9f, wet = fxp_mix, pl = pan_l,
+          pr = pan_r;
     midi_in();
-    if (want_panic) {
-        want_panic = 0;
+    if (want_panic || want_clear) {
+        want_panic = want_clear = 0;
         yk_panic();
-    }
-    if (want_clear) {
-        want_clear = 0;
-        yk_panic();
+        fx_panic();
     }
     while (ev_r != ev_w) {
         uint32_t e = evq[ev_r & (EVQ - 1u)];
         ev_r++;
-        if (e >> 16 & 1u)
+        if (e >> 16 & 1u) {
             yk_note_on((int)(e & 0x7Fu), (int)(e >> 8 & 0x7Fu));
-        else
+            fx_note((int)(e & 0x7Fu), (int)(e >> 8 & 0x7Fu));
+        } else {
             yk_note_off();
+        }
     }
     memcpy(&p, (const void *)&prm, sizeof p);
     yk_set(&p);
+    if (fxp_dirty) {
+        fxp_dirty = 0;
+        for (s = 0; s < FX_SLOTS; s++)
+            fx_slot(s, fxp_slot[s]);
+    }
+    for (s = 0; s < FX_SLOTS; s++)
+        fx_set(s, fxp_on >> s & 1u, fxp_amt[s], fxp_ext[s]);
     while (done < n) {
         uint32_t m = n - done > APP_BLOCK ? APP_BLOCK : n - done;
         yk_render(rbuf, m);
+        memcpy(dbuf, rbuf, m * sizeof(float));
+        fx_render(rbuf, m);
         for (i = 0; i < m; i++) {
-            int32_t s;
+            float y = dbuf[i] + wet * (rbuf[i] - dbuf[i]);
             gain_now += (g - gain_now) * 0.004f;   /* MASTER glides: no click */
-            s = (int32_t)(rbuf[i] * gain_now);
-            lr[2u * (done + i)] = s;
-            lr[2u * (done + i) + 1u] = s;
+            pk = fm_maxf(pk, fm_fabsf(y));
+            if (!((done + i) & 1u)) {
+                scope[sw & (SCOPE_N - 1u)] = (int8_t)(fm_clampf(y, -1.0f, 1.0f) * 120.0f);
+                sw++;
+            }
+            y *= gain_now;
+            lr[2u * (done + i)] = (int32_t)(y * pl);
+            lr[2u * (done + i) + 1u] = (int32_t)(y * pr);
         }
         done += m;
     }
+    scope_w = sw;
+    out_peak = pk;
 }
 
 void app_panic(void)
@@ -170,11 +223,15 @@ void app_panic(void)
     want_panic = 1;
 }
 
-/* the UI's values into the engine's parameters (the main loop; the render copies them once a block) */
+static float fader_val(int v) { return fv[v]; }
+
+/* the UI's values into the engine's (the main loop; the render takes them once a block) */
 static void params_apply(void)
 {
     yk_params_t p;
     uint32_t on = pads_on;
+    int s;
+    float pan;
     memset(&p, 0, sizeof p);
     p.tune = knob[KN_PITCH];
     p.lfo_rate = knob[KN_LRATE];
@@ -184,9 +241,9 @@ static void params_apply(void)
     p.dly_time = knob[KN_DTIME];
     p.dly_fb = knob[KN_FB];
     p.glide = knob[KN_GLIDE];
-    p.dly_level = fad[FD_DLVL];
-    p.env = fad[FD_ENV];
-    p.detune = fad[FD_DET];
+    p.dly_level = fader_val(FV_DLVL);
+    p.env = fader_val(FV_ENV);
+    p.detune = fader_val(FV_DET);
     p.bend = st.bend;
     p.wave = st.wave;
     p.lfo_wave = st.lfo_wave;
@@ -215,34 +272,46 @@ static void params_apply(void)
     if (on >> PD_GLIDEMAX & 1u)
         p.glide = fm_maxf(p.glide, 0.6f);
     memcpy((void *)&prm, &p, sizeof p);
+    for (s = 0; s < FX_SLOTS; s++) {
+        fxp_amt[s] = slot_amt[s];
+        fxp_ext[s] = slot_ext[s];
+    }
+    fxp_on = slot_on;
+    fxp_mix = fx_mix;
+    pan = fv[FV_PAN];                    /* equal power */
+    pan_l = fm_sin_turns((pan * 0.25f) + 0.25f);
+    pan_r = fm_sin_turns(pan * 0.25f);
+}
+
+static void slots_to_engine(void)
+{
+    int s;
+    for (s = 0; s < FX_SLOTS; s++)
+        fxp_slot[s] = set.slot_fx[s];
+    fxp_dirty = 1;
 }
 
 /* ------------------------------------------------------------------ settings --- */
 void app_init(void)
 {
+    int s;
     if (plat_store_load(OBJ_SETTINGS, &set, sizeof set) != (int)sizeof set || set.magic != SET_MAGIC) {
         memset(&set, 0, sizeof set);
         set.magic = SET_MAGIC;
+        for (s = 0; s < FX_SLOTS; s++)
+            set.slot_fx[s] = (uint8_t)s;
     }
     plat_smk_wheel_cal(set.pw_lo, set.pw_c, set.pw_hi);   /* (0: not taught, the wheel calibrates itself) */
     yk_init(dly_buf);
+    fx_init(fx_pool);
+    slots_to_engine();
     params_apply();
     plat_master_set(0u);                 /* (MASTER comes up with fader 4) */
 }
 
-/* ------------------------------------------------------------------ text --- */
-static struct {
-    char msg[2][24];
-    uint32_t msg_until;
-    uint8_t redraw;
-    int8_t last_knob;                    /* lit on the screen a moment after a turn */
-    uint32_t knob_t[NKNOB];
-    uint32_t keys_lo, keys_hi;
-    uint8_t shift;                       /* SCALE held */
-    uint8_t cal;                         /* teaching the pitch wheel: its step 1..3, 0 not */
-    int16_t cal_c, cal_lo;
-} ui = {{{0}}, 0u, 1u, -1, {0}, 0u, 0u, 0u, 0u, 0, 0};
+static void settings_save(void) { plat_store_save(OBJ_SETTINGS, &set, sizeof set); }
 
+/* ------------------------------------------------------------------ text --- */
 static void text_cat(char *d, const char *s)
 {
     while (*d)
@@ -269,7 +338,7 @@ static void int_text(int32_t v, char *b)
 
 static void tenths_text(int32_t x, char *b)      /* -12.5, 3.0 */
 {
-    char t[12];
+    char t[4];
     if (x < 0) {
         *b++ = '-';
         x = -x;
@@ -279,19 +348,6 @@ static void tenths_text(int32_t x, char *b)      /* -12.5, 3.0 */
     t[1] = (char)('0' + x % 10);
     t[2] = 0;
     text_cat(b, t);
-}
-
-void app_say(const char *a, const char *b)
-{
-    uint32_t i;
-    for (i = 0; i < 23u && a && a[i]; i++)
-        ui.msg[0][i] = a[i];
-    ui.msg[0][i] = 0;
-    for (i = 0; i < 23u && b && b[i]; i++)
-        ui.msg[1][i] = b[i];
-    ui.msg[1][i] = 0;
-    ui.msg_until = plat_ms() + 1200u;
-    ui.redraw = 1;
 }
 
 static void note_name(int32_t note, char *b)
@@ -304,7 +360,7 @@ static void note_name(int32_t note, char *b)
     text_cat(b, o);
 }
 
-static void knob_text(int k, char *t)    /* the value as the screen shows it */
+static void knob_text(int k, char *t)
 {
     if (k == KN_PITCH) {
         int32_t c = (int32_t)(knob[k] * 10.0f + (knob[k] < 0.0f ? -0.5f : 0.5f));
@@ -327,44 +383,195 @@ static void master_text(char *t)
     tenths_text(master_x10, t);
 }
 
+/* ------------------------------------------------------------------ the log --- */
+/* the machine's log: what happens (notes, effects, faults) in a rack's words; now and then a line that should not
+ * be there. The newest line at the bottom */
+#define LOG_N 12u
+#define LOG_W 30u
+static char log_ln[LOG_N][LOG_W + 1u];
+static uint32_t log_count, log_last_ms;
+static uint32_t lseed = 0x2545F491u;
+static uint32_t lrand(uint32_t n)
+{
+    lseed ^= lseed << 13;
+    lseed ^= lseed >> 17;
+    lseed ^= lseed << 5;
+    return n ? lseed % n : 0u;
+}
+static void log_put(const char *a, const char *b, const char *c)
+{
+    char *d = log_ln[log_count % LOG_N];
+    uint32_t i = 0;
+    const char *p[3] = {a, b, c};
+    int k;
+    for (k = 0; k < 3; k++)
+        for (const char *s = p[k]; s && *s && i < LOG_W; s++)
+            d[i++] = *s;
+    d[i] = 0;
+    log_count++;
+    log_last_ms = plat_ms();
+}
+static void log_num(const char *a, int32_t v, const char *c)
+{
+    char t[12];
+    int_text(v, t);
+    log_put(a, t, c);
+}
+static void log_note(int note, int vel)
+{
+    char t[24], v[8];
+    if (lrand(3))                        /* (not every note: the log would only be notes) */
+        return;
+    t[0] = 0;
+    text_cat(t, "note ");
+    note_name(note, v);
+    text_cat(t, v);
+    text_cat(t, " vel ");
+    int_text(vel, v);
+    log_put(t, v, "");
+}
+static const char *const LOG_IDLE[] = {"rack37 fan2 ", "psu1 rail 11.", "temp inlet ", "ecc corrected 0x", "sync drift ",
+                                       "buf free ", "link eth0 up ", "heartbeat ok ", "fan3 ", "smart pass sda"};
+static const char *const LOG_ODD[] = {"echo 7 did not return", "someone is listening", "do not open aisle 4",
+                                      "rack 37 is warm tonight", "who is playing", "signal kept after power off",
+                                      "it answered back", "the fans learned a song"};
+static void log_idle(void)               /* the machine talks to itself */
+{
+    uint32_t k = lrand(100u);
+    if (k < 4u) {
+        log_put(LOG_ODD[lrand(sizeof LOG_ODD / sizeof LOG_ODD[0])], "", "");
+        return;
+    }
+    k = lrand(sizeof LOG_IDLE / sizeof LOG_IDLE[0]);
+    switch (k) {
+    case 0: log_num(LOG_IDLE[0], 1800 + (int32_t)lrand(900u), "rpm"); break;
+    case 1: log_num(LOG_IDLE[1], 90 + (int32_t)lrand(9u), "v"); break;
+    case 2: log_num(LOG_IDLE[2], 36 + (int32_t)lrand(9u), "c"); break;
+    case 3: log_num(LOG_IDLE[3], 16 + (int32_t)lrand(200u), ""); break;
+    case 4: log_num(LOG_IDLE[4], (int32_t)lrand(40u), "us"); break;
+    case 5: log_num(LOG_IDLE[5], 1000 + (int32_t)lrand(30000u), ""); break;
+    case 8: log_num(LOG_IDLE[8], 2000 + (int32_t)lrand(900u), "rpm"); break;
+    default: log_put(LOG_IDLE[k], "", ""); break;
+    }
+}
+
+/* ------------------------------------------------------------------ the UI's state --- */
+static struct {
+    char msg[2][24];
+    uint32_t msg_until;
+    uint8_t redraw;
+    int8_t big;                          /* the control shown big for a moment: 0..7 a knob of the bank, -1 none */
+    uint8_t big_bank;
+    uint32_t big_until;
+    uint32_t keys_lo, keys_hi;
+    uint8_t shift;
+    uint8_t cal;
+    int16_t cal_c, cal_lo;
+    uint8_t kb_held, kb_used;            /* KNOB BANK held; a knob turned while it was */
+    uint16_t top_held_turned;            /* FX: a top pad held and its knob turned (no toggle on release) */
+    uint32_t last_touch;
+    uint32_t boot_ms;
+    uint8_t booted;
+    uint8_t runaway;
+} ui = {{{0}}, 0u, 1u, -1, 0u, 0u, 0u, 0u, 0u, 0u, 0, 0, 0u, 0u, 0u, 0u, 0u, 0u, 0u};
+
+void app_say(const char *a, const char *b)
+{
+    uint32_t i;
+    for (i = 0; i < 23u && a && a[i]; i++)
+        ui.msg[0][i] = a[i];
+    ui.msg[0][i] = 0;
+    for (i = 0; i < 23u && b && b[i]; i++)
+        ui.msg[1][i] = b[i];
+    ui.msg[1][i] = 0;
+    ui.msg_until = plat_ms() + 1200u;
+    ui.redraw = 1;
+}
+
+static void touched(void) { ui.last_touch = plat_ms(); }
+
 /* ------------------------------------------------------------------ input --- */
 static uint32_t knob_t_last[NKNOB];
+static float step_for(int k, uint32_t now)       /* 1 % a detent, 4 % quickly, 0.2 % with SCALE */
+{
+    return ui.shift ? 0.002f : now - knob_t_last[k] < 40u ? 0.04f : 0.01f;
+}
+
+static void slot_choose(int slot, int dir)       /* the effect a slot holds, one step on (swapped with its slot) */
+{
+    int cur = set.slot_fx[slot], nx = cur, s;
+    nx = (nx + dir + FX_N) % FX_N;
+    for (s = 0; s < FX_SLOTS; s++)
+        if (s != slot && set.slot_fx[s] == nx)
+            set.slot_fx[s] = (uint8_t)cur;
+    set.slot_fx[slot] = (uint8_t)nx;
+    slots_to_engine();
+    settings_save();
+    app_say(fx_ready(nx) ? "SLOT HOLDS" : "SLOT HOLDS (NEXT VERSION)", FX_NAME[nx]);
+    log_put("slot ", "", "");
+    {
+        char t[8];
+        int_text(slot % 8 + 1, t);
+        log_put("fx", t, fx_ready(nx) ? " loaded" : " empty: not built yet");
+    }
+}
+
 static void knobs(uint32_t now)
 {
     int k;
     for (k = 0; k < NKNOB; k++) {
         int32_t d = plat_smk_enc(k);
-        char t[16];
+        int as_synth;
         if (!d)
             continue;
-        if (k == KN_PITCH) {             /* semitones; SCALE held: cents (0.1 semitone) */
-            float step = ui.shift ? 0.1f : 1.0f;
-            knob[k] = fm_clampf(knob[k] + (float)d * step, -24.0f, 24.0f);
-            if (!ui.shift)               /* (whole semitones when turned plainly) */
-                knob[k] = fm_floorf(knob[k] + 0.5f);
-        } else {                         /* 1 % a detent, 4 % turned quickly, 0.2 % with SCALE */
-            float step = ui.shift ? 0.002f : now - knob_t_last[k] < 40u ? 0.04f : 0.01f;
-            knob[k] = fm_clampf(knob[k] + (float)d * step, 0.0f, 1.0f);
+        touched();
+        as_synth = bank == BANK_SYNTH || ui.kb_held;
+        if (ui.kb_held)
+            ui.kb_used = 1u;
+        if (as_synth) {
+            if (k == KN_PITCH) {
+                knob[k] = fm_clampf(knob[k] + (float)d * (ui.shift ? 0.1f : 1.0f), -24.0f, 24.0f);
+                if (!ui.shift)
+                    knob[k] = fm_floorf(knob[k] + 0.5f);
+            } else {
+                knob[k] = fm_clampf(knob[k] + (float)d * step_for(k, now), 0.0f, 1.0f);
+            }
+            ui.big_bank = BANK_SYNTH;
+            if (k == KN_FB && knob[k] > 0.97f && d > 0)
+                log_put("fb > 1.0 runaway", "", "");
+        } else {
+            int slot = (bank - BANK_FXA) * 8 + k;
+            uint32_t top = plat_smk_pads() >> k & 1u;
+            if (top) {                   /* its top pad held: which effect */
+                slot_choose(slot, d > 0 ? 1 : -1);
+                ui.top_held_turned |= (uint16_t)(1u << k);
+                knob_t_last[k] = now;
+                continue;
+            }
+            slot_amt[slot] = fm_clampf(slot_amt[slot] + (float)d * step_for(k, now), 0.0f, 1.0f);
+            ui.big_bank = bank;
         }
         knob_t_last[k] = now;
-        ui.knob_t[k] = now;
-        ui.last_knob = (int8_t)k;
-        knob_text(k, t);
-        app_say(KNOB_NAME[k], t);
+        ui.big = (int8_t)k;
+        ui.big_until = now + 900u;
+        ui.redraw = 1;
     }
 }
 
-static int16_t fad_raw[NFAD] = {-2, -2, -2, -2};   /* the last reading acted on (-2: none yet) */
 static void faders(void)
 {
+    static int16_t raw[4] = {-2, -2, -2, -2};
     int f;
-    for (f = 0; f < NFAD; f++) {
+    for (f = 0; f < 4; f++) {
         int v = plat_smk_fader(f);
-        if (v < 0 || v == fad_raw[f])
+        float x;
+        if (v < 0 || v == raw[f])
             continue;
-        fad_raw[f] = (int16_t)v;
-        fad[f] = (float)v * (1.0f / 127.0f);
-        if (f == FD_MASTER) {            /* the bottom: silent; then -60 .. 0 dB */
+        if (raw[f] != -2)
+            touched();
+        raw[f] = (int16_t)v;
+        x = (float)v * (1.0f / 127.0f);
+        if (f == 3) {                    /* MASTER: the bottom silent; then -60 .. 0 dB */
             uint32_t q;
             char t[16];
             master_x10 = v == 0 ? (int16_t)MASTER_OFF : (int16_t)(-600 + (v - 1) * 600 / 126);
@@ -373,6 +580,39 @@ static void faders(void)
             master_text(t);
             text_cat(t, " dB");
             app_say("MASTER", t);
+        } else {
+            int w = FADER_OF[fbank][f];
+            if (!f_armed[f]) {           /* after FADER BANK: it takes over when it passes the value */
+                if (fm_fabsf(x - fv[w]) > 0.04f) {
+                    app_say(FV_NAME[w], "MOVE TO PICK UP");
+                    continue;
+                }
+                f_armed[f] = 1u;
+            }
+            fv[w] = x;
+            if (w == FV_CUT)
+                knob[KN_CUT] = x;        /* (the fader and K4 are one cutoff: the last moved wins) */
+            if (w == FV_FXMIX)
+                fx_mix = x;
+            {
+                char t[16];
+                if (w == FV_PAN) {
+                    int32_t p = (int32_t)(x * 200.0f + 0.5f) - 100;
+                    t[0] = 0;
+                    if (p < -2) {
+                        text_cat(t, "L");
+                        int_text(-p, t + 1);
+                    } else if (p > 2) {
+                        text_cat(t, "R");
+                        int_text(p, t + 1);
+                    } else {
+                        text_cat(t, "C");
+                    }
+                } else {
+                    int_text((int32_t)(x * 100.0f + 0.5f), t);
+                }
+                app_say(FV_NAME[w], t);
+            }
         }
         ui.redraw = 1;
     }
@@ -384,6 +624,7 @@ static void wheels(void)
     if (b != st.bend || m != st.mod) {
         st.bend = b;
         st.mod = m;
+        touched();
         ui.redraw = 1;
     }
 }
@@ -404,6 +645,7 @@ static void keys(void)
             int vel = plat_key_vel((int)k);
             mono_on(note, vel);
             plat_midi_send(0x09u | 0x90u << 8 | (uint32_t)note << 16 | (uint32_t)vel << 24, TO_USB);
+            touched();
             ui.redraw = 1;
         }
         if (!now_held && (was || hit)) {
@@ -416,7 +658,7 @@ static void keys(void)
     ui.keys_hi = hi;
 }
 
-static void all_notes_off(void)          /* (an octave change: a key held would not find its note) */
+static void all_notes_off(void)
 {
     uint32_t i;
     for (i = 0; i < nheld; i++)
@@ -424,13 +666,43 @@ static void all_notes_off(void)          /* (an octave change: a key held would 
     nheld = 0;
     note_now = -1;
     ev_push(0, 0, 0);
-    ui.keys_lo = ui.keys_hi = 0u;        /* (keys still held play again in the new octave) */
+    ui.keys_lo = ui.keys_hi = 0u;
+}
+
+static void wheel_teach(void)            /* SCALE + KNOB BANK: three presses, at rest, full down, full up */
+{
+    int32_t r = plat_smk_wheel_raw();
+    if (!ui.cal) {
+        ui.cal = 1u;
+    } else if (ui.cal == 1u) {
+        ui.cal_c = (int16_t)r;
+        ui.cal = 2u;
+    } else if (ui.cal == 2u) {
+        ui.cal_lo = (int16_t)r;
+        ui.cal = 3u;
+    } else {
+        int32_t lo = ui.cal_lo < r ? ui.cal_lo : r, hi = ui.cal_lo < r ? r : ui.cal_lo;
+        ui.cal = 0u;
+        if (ui.cal_c > lo + 20 && ui.cal_c < hi - 20) {
+            set.pw_lo = (int16_t)lo;
+            set.pw_c = ui.cal_c;
+            set.pw_hi = (int16_t)hi;
+            plat_smk_wheel_cal(lo, ui.cal_c, hi);
+            app_say("PITCH WHEEL", plat_store_save(OBJ_SETTINGS, &set, sizeof set) == 0 ? "TAUGHT, SAVED" :
+                                                                                      "SAVE FAILED");
+            log_put("wheel calibrated", "", "");
+        } else {
+            app_say("PITCH WHEEL", "NOT TAUGHT, AGAIN");
+        }
+    }
 }
 
 static void buttons(void)
 {
     uint32_t rel, e = plat_smk_button_edges(&rel), b = plat_smk_buttons();
     char t[8];
+    if (e || rel)
+        touched();
     ui.shift = (uint8_t)(b >> PLAT_SMK_SCALE & 1u);
     if (e >> PLAT_SMK_OCT_DOWN & 1u || e >> PLAT_SMK_OCT_UP & 1u) {
         int o = clamp(st.oct + ((e >> PLAT_SMK_OCT_UP & 1u) ? 1 : -1), -3, 3);
@@ -458,34 +730,32 @@ static void buttons(void)
     if (e >> PLAT_SMK_PLAY & 1u) {
         want_clear = 1;
         app_say("DELAY", "CLEARED");
+        log_put("buffers flushed", "", "");
     }
-    /* KNOB BANK: the pitch wheel taught, three presses (at rest, all the way down, all the way up), then saved */
+    if (e >> PLAT_SMK_FADER_BANK & 1u) {
+        fbank ^= 1u;
+        f_armed[0] = f_armed[1] = f_armed[2] = 0u;
+        app_say("FADERS", fbank ? "ENV DETUNE FXMIX" : "DLEVEL CUT PAN");
+    }
+    /* KNOB BANK: pressed and let go, the next bank; held while a knob turns, that knob is SYNTH's for a moment.
+     * SCALE with it: the pitch wheel taught */
     if (e >> PLAT_SMK_KNOB_BANK & 1u) {
-        int32_t r = plat_smk_wheel_raw();
-        if (!ui.cal) {
-            ui.cal = 1u;
-        } else if (ui.cal == 1u) {
-            ui.cal_c = (int16_t)r;
-            ui.cal = 2u;
-        } else if (ui.cal == 2u) {
-            ui.cal_lo = (int16_t)r;
-            ui.cal = 3u;
+        if (ui.shift || ui.cal) {
+            wheel_teach();
         } else {
-            int32_t lo = ui.cal_lo < r ? ui.cal_lo : r, hi = ui.cal_lo < r ? r : ui.cal_lo;
-            ui.cal = 0u;
-            if (ui.cal_c > lo + 20 && ui.cal_c < hi - 20) {
-                set.pw_lo = (int16_t)lo;
-                set.pw_c = ui.cal_c;
-                set.pw_hi = (int16_t)hi;
-                plat_smk_wheel_cal(lo, ui.cal_c, hi);
-                app_say("PITCH WHEEL", plat_store_save(OBJ_SETTINGS, &set, sizeof set) == 0 ? "TAUGHT, SAVED" :
-                                                                                          "SAVE FAILED");
-            } else {
-                app_say("PITCH WHEEL", "NOT TAUGHT, AGAIN");
-            }
+            ui.kb_held = 1u;
+            ui.kb_used = 0u;
         }
     }
-    if (ui.cal) {                        /* (the step said every frame) */
+    if (rel >> PLAT_SMK_KNOB_BANK & 1u && ui.kb_held) {
+        ui.kb_held = 0u;
+        if (!ui.kb_used) {
+            bank = (uint8_t)((bank + 1u) % NBANK);
+            app_say("BANK", BANK_NAME[bank]);
+            log_put("bank ", BANK_NAME[bank], " mounted");
+        }
+    }
+    if (ui.cal) {
         static const char *const STEP[3] = {"LET GO + KNOB BANK", "FULL DOWN + KNOB BANK", "FULL UP + KNOB BANK"};
         app_say("PITCH WHEEL", STEP[ui.cal - 1u]);
     }
@@ -493,9 +763,9 @@ static void buttons(void)
         ui.redraw = 1;
 }
 
-static void pads(void)
+static void pads_synth(uint32_t e, uint32_t h)
 {
-    uint32_t e = plat_smk_pad_edges(), h = plat_smk_pads(), p, on;
+    uint32_t p, on;
     for (p = 0; p < 16u; p++) {
         uint32_t bit = 1u << p;
         if (!(e & bit))
@@ -506,7 +776,7 @@ static void pads(void)
             app_say("DELAY", "CLEARED");
             continue;
         }
-        if (pads_latched & bit) {        /* a latched pad pressed again: let go */
+        if (pads_latched & bit) {
             pads_latched &= (uint16_t)~bit;
             app_say(PAD_NAME[p], "OFF");
         } else if (ui.shift) {
@@ -515,17 +785,88 @@ static void pads(void)
         } else {
             app_say(PAD_NAME[p], "");
         }
+        if (p == PD_FBMAX || p == PD_FREEZE)
+            log_put(p == PD_FBMAX ? "fb > 1.0 runaway" : "buffer frozen", "", "");
     }
-    on = (h | e | pads_latched) & ~(1u << PD_CLEAR);   /* held, latched, or tapped within this pass */
+    on = (h | e | pads_latched) & ~(1u << PD_CLEAR);
     if (on != pads_on) {
         pads_on = on;
         ui.redraw = 1;
     }
 }
 
-static void lights(void)
+static uint8_t pads_fx_prev_top;
+static uint16_t ext_latched;
+static void pads_fx(uint32_t e, uint32_t h)
+{
+    int c, base = (bank - BANK_FXA) * 8;
+    uint32_t rel_top = pads_fx_prev_top & ~h & 0xFFu;
+    char t[8];
+    for (c = 0; c < 8; c++) {
+        int slot = base + c, f = set.slot_fx[slot];
+        uint32_t top = 1u << c, low = 1u << (c + 8);
+        if (e & top)
+            ui.top_held_turned &= (uint16_t)~(1u << c);
+        if (rel_top & top) {             /* the top pad let go: on / off (unless its knob chose an effect) */
+            if (!(ui.top_held_turned >> c & 1u)) {
+                slot_on ^= (uint16_t)(1u << slot);
+                app_say(FX_NAME[f], slot_on >> slot & 1u ? "ON" : "OFF");
+                int_text(slot % 8 + 1, t);
+                log_put(bank == BANK_FXA ? "fxa" : "fxb", t, slot_on >> slot & 1u ? " engaged" : " released");
+            }
+            ui.top_held_turned &= (uint16_t)~(1u << c);
+        }
+        if (e & low) {
+            if (ext_latched >> slot & 1u) {
+                ext_latched &= (uint16_t)~(1u << slot);
+            } else if (ui.shift) {
+                ext_latched |= (uint16_t)(1u << slot);
+                app_say(FX_NAME[f], "EDGE LATCHED");
+            }
+            if (!(ext_latched >> slot & 1u))
+                pad_vel[c + 8] = (uint8_t)plat_smk_pad_vel(c + 8);
+            log_put(FX_SHORT[f], " ", "edge");
+        }
+        slot_ext[slot] = (h & low) || (ext_latched >> slot & 1u) ?
+                         0.35f + 0.65f * (float)(pad_vel[c + 8] ? pad_vel[c + 8] : 100) * (1.0f / 127.0f) : 0.0f;
+    }
+    pads_fx_prev_top = (uint8_t)(h & 0xFFu);
+}
+
+static void pads(void)
+{
+    uint32_t e = plat_smk_pad_edges(), h = plat_smk_pads();
+    static uint8_t last_bank;
+    if (e)
+        touched();
+    if (bank != last_bank) {             /* (a bank change: the pads held belong to the old bank) */
+        pads_fx_prev_top = (uint8_t)(h & 0xFFu);
+        last_bank = bank;
+    }
+    if (bank == BANK_SYNTH) {
+        pads_synth(e, h);
+    } else {
+        int s;
+        for (s = 0; s < FX_SLOTS; s++)   /* (the extremes of the bank not shown let go, latched ones stay) */
+            if ((s >> 3) != bank - BANK_FXA && !(ext_latched >> s & 1u))
+                slot_ext[s] = 0.0f;
+        pads_fx(e, h);
+        pads_on &= pads_latched;         /* (the SYNTH pads latched stay on) */
+    }
+    if (e)
+        ui.redraw = 1;
+}
+
+/* ------------------------------------------------------------------ lights --- */
+static uint32_t dim(uint32_t c, uint32_t sh)    /* each channel shifted down */
+{
+    return ((c >> 16 & 0xFFu) >> sh) << 16 | ((c >> 8 & 0xFFu) >> sh) << 8 | (c & 0xFFu) >> sh;
+}
+
+static void lights(uint32_t now)
 {
     uint32_t lit = 0u, p;
+    int run = (pads_on >> PD_FBMAX & 1u) || knob[KN_FB] > 0.97f;
     if (st.oct < 0)
         lit |= 1u << PLAT_SMK_OCT_DOWN;
     if (st.oct > 0)
@@ -540,13 +881,29 @@ static void lights(void)
         lit |= 1u << PLAT_SMK_SCALE;
     if (note_now >= 0)
         lit |= 1u << PLAT_SMK_PLAY;
+    if (bank != BANK_SYNTH || ((now >> 9) & 1u))   /* KNOB BANK: lit on the FX banks, a slow blink on SYNTH */
+        lit |= 1u << PLAT_SMK_KNOB_BANK;
+    if (fbank)
+        lit |= 1u << PLAT_SMK_FADER_BANK;
     plat_smk_leds(lit);
-    for (p = 0; p < 16u; p++) {          /* each pad its colour: dim at rest, full while on */
-        uint32_t c = PAD_RGB[p], on = pads_on >> p & 1u;
-        if (p == PD_SYNC && st.lfo_sync)
-            on = 1u;
-        if (!on)
-            c = (c >> 3 & 0x1F1F1Fu);
+    ui.runaway = (uint8_t)run;
+    for (p = 0; p < 16u; p++) {
+        uint32_t c;
+        if (run) {                       /* the feedback runs away: every pad a red warning light */
+            c = ((now / 180u + (p & 1u)) & 1u) ? 0xFF0000u : 0x200000u;
+        } else if (bank == BANK_SYNTH) {
+            uint32_t on = pads_on >> p & 1u || (p == PD_SYNC && st.lfo_sync);
+            c = on ? PAD_RGB[p] : dim(PAD_RGB[p], 3);
+        } else {
+            int slot = (bank - BANK_FXA) * 8 + (int)(p & 7u), f = set.slot_fx[slot];
+            if (!fx_ready(f)) {
+                c = 0x000000u;
+            } else if (p < 8u) {         /* top: on bright, off dim */
+                c = slot_on >> slot & 1u ? FX_RGB[f] : dim(FX_RGB[f], 4);
+            } else {                     /* lower: the edge, brightest while held */
+                c = slot_ext[slot] > 0.0f ? FX_RGB[f] : dim(FX_RGB[f], 5);
+            }
+        }
         plat_smk_pad_rgb((int)p, c);
     }
 }
@@ -561,137 +918,363 @@ static void input(void)
     wheels();
     pads();
     params_apply();
-    lights();
+    lights(now);
 }
 
 void app_input_only(void) { input(); }
 
 /* ------------------------------------------------------------------ the screen --- */
-#define C_ORANGE RGB(255, 110, 40)
-#define C_BLUE RGB(70, 170, 255)
-#define C_VIOLET RGB(190, 90, 255)
+/* a Nokia's LCD: green-grey glass, dark green-black ink; a mid tone for the scope behind */
+#define C_GLASS RGB(171, 192, 136)
+#define C_INK RGB(30, 42, 24)
+#define C_TRACE RGB(140, 162, 108)
+#define C_SOFT RGB(88, 108, 66)
+
+/* YANKI's own 5 x 7 pixel font (the big letters), drawn n x n */
+#include "px5x7.h"
+static int32_t px_text(int32_t x, int32_t y, int n, const char *s, uint16_t c)
+{
+    for (; *s; s++) {
+        int ch = *s >= 'a' && *s <= 'z' ? *s - 32 : *s, r, b;
+        if (ch < 32 || ch > 95)
+            ch = '?';
+        for (r = 0; r < 7; r++) {
+            uint8_t bits = PX5x7[ch - 32][r];
+            for (b = 0; b < 5; b++)
+                if (bits >> (4 - b) & 1u)
+                    cv_rect(x + b * n, y + r * n, n, n, c);
+        }
+        x += 6 * n;
+    }
+    return x;
+}
+static int32_t px_w(int n, const char *s)
+{
+    int32_t w = 0;
+    while (*s++)
+        w += 6 * n;
+    return w ? w - n : 0;
+}
 
 static void bar(int32_t x, int32_t y, int32_t w, int32_t h, float v, uint16_t c)
 {
-    int32_t f = (int32_t)(fm_clampf(v, 0.0f, 1.0f) * (float)w + 0.5f);
-    cv_rect(x, y, w, h, C_LINE);
+    int32_t f = (int32_t)(fm_clampf(v, 0.0f, 1.0f) * (float)(w - 2) + 0.5f);
+    cv_rect(x, y, w, 1, c);
+    cv_rect(x, y + h - 1, w, 1, c);
+    cv_rect(x, y, 1, h, c);
+    cv_rect(x + w - 1, y, 1, h, c);
     if (f)
-        cv_rect(x, y, f, h, c);
+        cv_rect(x + 1, y + 1, f, h - 2, c);
 }
 
-static void draw(void)
+/* the scope behind: the newest 240 points from a rising zero crossing (it stands still on a steady note) */
+static void scope_draw(int32_t y_mid, int32_t amp, int32_t y_top, int32_t h)
 {
-    char t[24];
-    uint32_t i, now = plat_ms();
-    int32_t note = note_now;
-    /* the header: the name, the wave and octave, the note; or a message for a moment */
-    cv_begin(240, 40, C_BLACK);
-    if (now < ui.msg_until) {
-        cv_text(8, 2, &FONT_S, ui.msg[0], C_GRAY);
-        cv_text(8, 18, &FONT_B, ui.msg[1][0] ? ui.msg[1] : " ", C_WHITE);
-    } else {
-        int32_t x = cv_text(8, 8, &FONT_M, APP_NAME, C_ORANGE);
-        cv_text(x + 10, 6, &FONT_XS, WAVE_NAME[st.wave], C_HI);
-        t[0] = 'O';
-        t[1] = 'C';
-        t[2] = 'T';
-        t[3] = ' ';
-        t[4] = st.oct < 0 ? '-' : '+';
-        t[5] = (char)('0' + (st.oct < 0 ? -st.oct : st.oct));
-        t[6] = 0;
-        cv_text(x + 10, 20, &FONT_XS, t, C_GRAY);
-        if (note >= 0) {
-            note_name(note, t);
-            cv_text(232 - text_w(&FONT_M, t), 8, &FONT_M, t, C_WHITE);
+    int8_t pts[240];
+    uint32_t w = scope_w, start = w - 240u - 400u, i, trig = start;
+    int32_t prev = 0;
+    for (i = 0; i < 400u; i++) {
+        int8_t a = scope[(start + i) & (SCOPE_N - 1u)], b = scope[(start + i + 1u) & (SCOPE_N - 1u)];
+        if (a < 0 && b >= 0) {
+            trig = start + i;
+            break;
         }
     }
-    cv_rect(0, 38, 240, 1, C_LINE);
-    cv_blit(0, 0);
-    /* the eight knobs, two rows of four: name, value, a bar; the one turned last lit */
-    cv_begin(240, 96, C_BLACK);
+    for (i = 0; i < 240u; i++)
+        pts[i] = scope[(trig + i) & (SCOPE_N - 1u)];
+    for (i = 0; i < 240u; i++) {
+        int32_t y = y_mid - (int32_t)pts[i] * amp / 120;
+        if (y < y_top)
+            y = y_top;
+        if (y > y_top + h - 1)
+            y = y_top + h - 1;
+        if (i) {
+            int32_t a = prev < y ? prev : y, b = prev < y ? y : prev;
+            cv_rect((int32_t)i, a, 1, b - a + 1, C_TRACE);
+        }
+        prev = y;
+    }
+}
+
+/* the glitch: a few rows of the band slid sideways (the effects on: the screen frays too) */
+static void glitch(int32_t rows, uint32_t strength)
+{
+    uint32_t k;
+    for (k = 0; k < strength; k++) {
+        int32_t r = (int32_t)lrand((uint32_t)rows), sh = (int32_t)lrand(9u) - 4, n = 1 + (int32_t)lrand(3u), j;
+        for (j = 0; j < n && r + j < rows; j++) {
+            uint16_t *row = &cv_px[(uint32_t)(r + j) * cv_w];
+            int32_t x;
+            if (sh > 0)                  /* (no memmove on the device) */
+                for (x = (int32_t)cv_w - 1; x >= sh; x--)
+                    row[x] = row[x - sh];
+            else if (sh < 0)
+                for (x = 0; x < (int32_t)cv_w + sh; x++)
+                    row[x] = row[x - sh];
+        }
+    }
+}
+
+static uint32_t glitch_level(void)
+{
+    uint32_t n = 0;
+    int s;
+    for (s = 0; s < FX_SLOTS; s++)
+        if ((slot_on >> s & 1u) && fx_ready(set.slot_fx[s]))
+            n += 1u + (slot_ext[s] > 0.0f ? 3u : 0u);
+    return n > 8u ? 8u : n;
+}
+
+static void header(uint32_t now)
+{
+    char t[16];
+    int32_t x;
+    cv_rect(0, 0, 240, 22, C_INK);
+    x = px_text(5, 4, 2, "YANKI", C_GLASS);
+    t[0] = (char)('1' + bank);
+    t[1] = '/';
+    t[2] = '3';
+    t[3] = ' ';
+    t[4] = 0;
+    text_cat(t, BANK_NAME[bank]);
+    cv_text(x + 8, 5, &FONT_XS, t, C_GLASS);
+    if (note_now >= 0) {
+        note_name(note_now, t);
+        px_text(235 - px_w(2, t), 4, 2, t, C_GLASS);
+    } else if ((now >> 9) & 1u) {
+        cv_rect(228, 8, 6, 6, C_GLASS);  /* (alive) */
+    }
+}
+
+static void synth_body(int32_t y0, uint32_t now)
+{
+    int i;
+    char t[16];
+    (void)now;
+    t[0] = 0;
+    text_cat(t, WAVE_NAME[st.wave]);
+    cv_text(6, y0 + 1, &FONT_XS, t, C_INK);
+    t[0] = 'O';
+    t[1] = 'C';
+    t[2] = 'T';
+    t[3] = st.oct < 0 ? '-' : '+';
+    t[4] = (char)('0' + (st.oct < 0 ? -st.oct : st.oct));
+    t[5] = 0;
+    cv_text(96, y0 + 1, &FONT_XS, t, C_INK);
+    cv_text(160, y0 + 1, &FONT_XS, st.lfo_to ? (st.lfo_wave ? "LFO SQ>FLT" : "LFO TR>FLT") :
+                                              (st.lfo_wave ? "LFO SQ>PIT" : "LFO TR>PIT"), C_INK);
     for (i = 0; i < NKNOB; i++) {
-        int32_t x = 4 + (int32_t)(i % 4u) * 59, y = (int32_t)(i / 4u) * 46 + 4;
-        int lit = ui.knob_t[i] && now - ui.knob_t[i] < 600u;
-        uint16_t c = i >= KN_DTIME ? (i == KN_GLIDE ? C_HI : C_BLUE) : i >= KN_CUT ? C_ORANGE :
-                     i == KN_PITCH ? C_HI : C_VIOLET;
-        cv_text(x, y, &FONT_XS, KNOB_NAME[i], lit ? C_WHITE : C_GRAY);
-        knob_text((int)i, t);
-        cv_text(x, y + 14, &FONT_S, t, lit ? C_WHITE : c);
-        bar(x, y + 34, 54, 4, i == KN_PITCH ? (knob[i] + 24.0f) / 48.0f : knob[i], c);
-    }
-    cv_blit(0, 40);
-    /* the faders, the LFO, the delay, the pads */
-    cv_begin(240, 104, C_BLACK);
-    cv_rect(0, 0, 240, 1, C_LINE);
-    for (i = 0; i < NFAD; i++) {
-        int32_t x = 4 + (int32_t)i * 59;
-        cv_text(x, 4, &FONT_XS, FAD_NAME[i], C_GRAY);
-        if (i == FD_MASTER) {
-            master_text(t);
-            cv_text(x, 17, &FONT_XS, t, C_HI);
-        } else {
-            int_text((int32_t)(fad[i] * 100.0f + 0.5f), t);
-            cv_text(x, 17, &FONT_XS, t, i == FD_DLVL ? C_BLUE : C_HI);
-        }
-        bar(x, 32, 54, 3, fad[i], i == FD_DLVL ? C_BLUE : C_HI);
-    }
-    /* the LFO: shape, target, sync; its value as a dot moving */
-    {
-        float lv = yk_lfo_now();
-        cv_text(4, 42, &FONT_XS, "LFO", C_GRAY);
-        cv_text(30, 42, &FONT_XS, st.lfo_wave ? "SQR" : "TRI", C_VIOLET);
-        cv_text(58, 42, &FONT_XS, st.lfo_to ? "> FILTER" : "> PITCH", C_VIOLET);
-        if (st.lfo_sync)
-            cv_text(118, 42, &FONT_XS, "SYNC", C_WHITE);
-        cv_rect(150, 48, 86, 1, C_LINE);
-        cv_rect(150 + (int32_t)((lv + 1.0f) * 41.0f), 45, 4, 7, C_VIOLET);
-    }
-    /* the delay: its output, and the states the pads give it */
-    {
-        float m = yk_dly_now();
-        cv_text(4, 58, &FONT_XS, "DELAY", C_GRAY);
-        bar(44, 62, 106, 4, m, C_BLUE);
-        if (pads_on >> PD_FREEZE & 1u)
-            cv_text(156, 58, &FONT_XS, "FREEZE", C_WHITE);
-        else if (pads_on >> PD_FBMAX & 1u)
-            cv_text(156, 58, &FONT_XS, "FB MAX", C_WHITE);
-        else if (pads_on >> PD_THROW & 1u)
-            cv_text(156, 58, &FONT_XS, "THROW", C_WHITE);
-    }
-    /* the pads: 2 x 8, their colours, on or not */
-    for (i = 0; i < 16u; i++) {
-        int32_t x = 4 + (int32_t)(i % 8u) * 29, y = 76 + (int32_t)(i / 8u) * 13;
-        uint32_t c = PAD_RGB[i], on = pads_on >> i & 1u || (i == PD_SYNC && st.lfo_sync);
-        uint16_t c16 = RGB(c >> 16 & 0xFFu, c >> 8 & 0xFFu, c & 0xFFu);
-        if (on)
-            cv_rect(x, y, 26, 10, c16);
+        int32_t x = 4 + (i % 4) * 59, y = y0 + 16 + (i / 4) * 50;
+        int inv = ui.big == i && ui.big_bank == BANK_SYNTH && now < ui.big_until + 600u;
+        uint16_t fg = inv ? C_GLASS : C_INK;
+        if (inv)
+            cv_rect(x - 1, y - 1, 56, 47, C_INK);
         else
-            cv_rect(x, y, 26, 10, C_LINE);
-        if (pads_latched >> i & 1u)
-            cv_rect(x + 10, y + 3, 6, 4, C_BLACK);
+            bar(x - 1, y - 1, 56, 47, 0.0f, C_INK);
+        cv_text(x + 2, y + 1, &FONT_XS, KNOB_NAME[i], fg);
+        knob_text(i, t);
+        px_text(x + 3, y + 16, 2, t, fg);
+        bar(x + 2, y + 36, 50, 6, i == KN_PITCH ? (knob[i] + 24.0f) / 48.0f : knob[i], fg);
     }
-    cv_blit(0, 136);
+}
+
+static void fx_body(int32_t y0, uint32_t now)
+{
+    int c, base = (bank - BANK_FXA) * 8;
+    char t[16];
+    cv_text(6, y0 + 1, &FONT_XS, bank == BANK_FXA ? "MACHINE INTERNALS" : "ROOM AND MIND", C_INK);
+    for (c = 0; c < 8; c++) {
+        int slot = base + c, f = set.slot_fx[slot], ready = fx_ready(f);
+        int32_t y = y0 + 16 + c * 14;
+        int sel = ui.big == c && ui.big_bank == bank && now < ui.big_until + 600u;
+        uint16_t fg = sel ? C_GLASS : C_INK;
+        if (sel)
+            cv_rect(2, y - 1, 236, 14, C_INK);
+        t[0] = (char)('1' + c);
+        t[1] = ' ';
+        t[2] = 0;
+        text_cat(t, FX_NAME[f]);
+        cv_text(6, y, &FONT_XS, t, ready ? fg : (sel ? C_GLASS : C_SOFT));
+        if (!ready) {
+            cv_text(150, y, &FONT_XS, "-- SOON", sel ? C_GLASS : C_SOFT);
+            continue;
+        }
+        cv_text(132, y, &FONT_XS, slot_ext[slot] > 0.0f ? "[!!]" : slot_on >> slot & 1u ? "[ON]" : "[--]", fg);
+        int_text((int32_t)(slot_amt[slot] * 100.0f + 0.5f), t);
+        cv_text(166, y, &FONT_XS, t, fg);
+        bar(192, y + 3, 42, 6, slot_on >> slot & 1u ? fm_maxf(fx_activity(slot), 0.08f) : 0.0f, fg);
+    }
+}
+
+static void big_body(int32_t y0)
+{
+    char t[16], u[16];
+    const char *name, *what = "";
+    float v;
+    if (ui.big_bank == BANK_SYNTH) {
+        name = KNOB_NAME[ui.big];
+        knob_text(ui.big, t);
+        v = ui.big == KN_PITCH ? (knob[KN_PITCH] + 24.0f) / 48.0f : knob[ui.big];
+    } else {
+        int slot = (ui.big_bank - BANK_FXA) * 8 + ui.big, f = set.slot_fx[slot];
+        name = FX_NAME[f];
+        what = FX_KNOB[f];
+        int_text((int32_t)(slot_amt[slot] * 100.0f + 0.5f), t);
+        v = slot_amt[slot];
+    }
+    px_text(120 - px_w(2, name) / 2, y0 + 8, 2, name, C_INK);
+    px_text(120 - px_w(7, t) / 2, y0 + 34, 7, t, C_INK);
+    bar(24, y0 + 92, 192, 10, v, C_INK);
+    u[0] = 0;
+    text_cat(u, what);
+    cv_text(120 - text_w(&FONT_XS, u) / 2, y0 + 106, &FONT_XS, u, C_INK);
+}
+
+static void log_lines(int32_t y0, uint32_t lines)
+{
+    uint32_t i, n = log_count < lines ? log_count : lines;
+    for (i = 0; i < n; i++) {
+        const char *l = log_ln[(log_count - n + i) % LOG_N];
+        cv_text(4, y0 + (int32_t)i * 13, &FONT_XS, ">", C_SOFT);
+        cv_text(14, y0 + (int32_t)i * 13, &FONT_XS, l, i == n - 1u ? C_INK : C_SOFT);
+    }
+}
+
+static void footer(int32_t y0)
+{
+    char t[16];
+    cv_rect(0, y0, 240, 1, C_INK);
+    t[0] = 0;
+    text_cat(t, "VOL ");
+    master_text(t + 4);
+    cv_text(4, y0 + 3, &FONT_XS, t, C_INK);
+    {
+        int32_t p = (int32_t)(fv[FV_PAN] * 200.0f + 0.5f) - 100;
+        cv_text(92, y0 + 3, &FONT_XS, p < -2 ? "PAN L" : p > 2 ? "PAN R" : "PAN C", C_INK);
+    }
+    cv_text(140, y0 + 3, &FONT_XS, fbank ? "FDR 2" : "FDR 1", C_INK);
+    cv_text(190, y0 + 3, &FONT_XS, "RACK 37", C_INK);
+}
+
+static void rings(int32_t cx, int32_t cy, int32_t grow)   /* the logo's echoes: rings, wider and fainter */
+{
+    int r, a;
+    for (r = 4; r >= 1; r--) {
+        int32_t rad = 24 + r * 22 + grow;
+        uint16_t c = r > 2 ? C_TRACE : C_SOFT;
+        for (a = 0; a < 120; a++) {
+            float th = (float)a * (1.0f / 120.0f);
+            cv_rect(cx + (int32_t)(fm_sin_turns((th) + 0.25f) * (float)rad) - 1,
+                    cy + (int32_t)(fm_sin_turns(th) * (float)rad) - 1, 2, 2, c);
+        }
+    }
+}
+
+static void boot_draw(uint32_t t)        /* ~1.5 s: the rack's boot lines, then the logo with its echoes */
+{
+    static const char *const L[] = {"BOOT RACK 37 ...", "MEM 64K CHECK  OK", "FANS 5  SPIN UP", "CLOCK 44100  LOCK",
+                                    "DELAY LINE  ARMED", "16 SLOTS  MAPPED", "LISTENING"};
+    uint32_t i, n;
+    cv_begin(240, 240, C_GLASS);
+    if (t < 900u) {
+        n = t / 120u + 1u;
+        for (i = 0; i < n && i < 7u; i++)
+            cv_text(8, 10 + (int32_t)i * 16, &FONT_XS, L[i], C_INK);
+        if ((t >> 7) & 1u)
+            cv_rect(8, 10 + (int32_t)(n < 7u ? n : 7u) * 16, 7, 12, C_INK);   /* (the cursor) */
+    } else {
+        rings(120, 112, (int32_t)((t - 900u) / 35u));
+        px_text(120 - px_w(5, "YANKI") / 2, 112 - 17, 5, "YANKI", C_INK);
+        cv_text(120 - text_w(&FONT_XS, "a mono synth that echoes") / 2, 200, &FONT_XS, "a mono synth that echoes",
+                C_INK);
+    }
+    cv_blit(0, 0);
+}
+
+static void draw(uint32_t now)
+{
+    uint32_t idle = now - ui.last_touch > 8000u, gl = glitch_level();
+    int big = ui.big >= 0 && now < ui.big_until;
+    cv_begin(240, 240, C_GLASS);
+    /* behind everything: the output's scope (larger when idle) */
+    scope_draw(idle ? 118 : 112, idle ? 80 : 48, 22, idle ? 196 : 180);
+    header(now);
+    if (idle) {                          /* nothing touched for 8 s: the machine's log takes the screen */
+        log_lines(48, 11u);
+    } else {
+        if (big)
+            big_body(26);
+        else if (bank == BANK_SYNTH)
+            synth_body(24, now);
+        else
+            fx_body(24, now);
+        log_lines(148 + 8, 4u);
+    }
+    if (now < ui.msg_until && !big) {    /* a message: one line under the header, for a moment */
+        char t[52];
+        t[0] = 0;
+        text_cat(t, ui.msg[0]);
+        if (ui.msg[1][0]) {
+            text_cat(t, "  ");
+            text_cat(t, ui.msg[1]);
+        }
+        cv_rect(0, 22, 240, 15, C_INK);
+        cv_text(6, 23, &FONT_XS, t, C_GLASS);
+    }
+    footer(240 - 20);
+    if (gl)
+        glitch(240, gl);
+    cv_blit(0, 0);
 }
 
 void app_ui_init(void)
 {
-    lcd_fill(0, 0, 240, 240, C_BLACK);
+    lcd_fill(0, 0, 240, 240, C_GLASS);
+    ui.boot_ms = plat_ms();
+    ui.last_touch = ui.boot_ms;
+    ui.booted = 0u;
     ui.redraw = 1;
+    log_put("yanki 0.2 up", "", "");
 }
 
 void app_frame(void)
 {
-    static uint32_t last_draw;
-    uint32_t now = plat_ms();
+    static uint32_t last_draw, last_idle_log, last_pkt_log;
+    uint32_t now = plat_ms(), ev;
     input();
-    if (ui.msg_until && now >= ui.msg_until) {
-        ui.msg_until = 0;
-        ui.redraw = 1;
+    if (!ui.booted) {
+        uint32_t t = now - ui.boot_ms;
+        if (t < 1600u) {
+            if (now - last_draw >= 40u) {
+                last_draw = now;
+                boot_draw(t);
+            }
+            return;
+        }
+        ui.booted = 1u;
+        ui.last_touch = now;
     }
-    if (ui.redraw || now - last_draw >= 50u) {   /* (the LFO and the delay's meter move by themselves: 20 a second) */
+    ev = fx_events();                    /* the faults the effects made, into the log */
+    if (ev & FXE_UNDERRUN)
+        log_num("underrun buf 0x", (int32_t)lrand(64u) + 16, "");
+    if (ev & FXE_PACKET && now - last_pkt_log > 3000u) {   /* (one in a while: it drops many) */
+        last_pkt_log = now;
+        log_num("packet ", (int32_t)lrand(4000u), " lost");
+    }
+    if (ev & FXE_SAG)
+        log_num("psu sag ", 9 + (int32_t)lrand(2u), "v");
+    if (ev & FXE_EMI && !lrand(2u))
+        log_put("emi on line 4", "", "");
+    if (now - log_last_ms > (now - ui.last_touch > 8000u ? 700u : 2500u) && now - last_idle_log > 600u) {
+        last_idle_log = now;
+        log_idle();
+    }
+    if (ui.cal && now >= ui.msg_until)
+        ui.msg_until = now + 1200u;
+    if (now - last_draw >= 66u || (ui.redraw && now - last_draw >= 30u)) {   /* 15 a second, sooner on a touch */
         ui.redraw = 0;
         last_draw = now;
-        draw();
+        draw(now);
     }
 }
 
@@ -714,16 +1297,32 @@ int app_expect(const char *what, int *got)
         *got = pads_latched;
     else if (!strcmp(what, "master"))
         *got = master_x10;
-    else if (!strncmp(what, "knob", 4))  /* knobN (1..8): the value x100 (PITCH: tenths of a semitone x10) */
+    else if (!strcmp(what, "bank"))
+        *got = bank;
+    else if (!strcmp(what, "fbank"))
+        *got = fbank;
+    else if (!strcmp(what, "slot_on"))
+        *got = slot_on;
+    else if (!strncmp(what, "slotfx", 6))    /* slotfxN (1..16): the effect slot N holds */
+        *got = set.slot_fx[(atoi(what + 6) + 15) % 16];
+    else if (!strncmp(what, "slotamt", 7))   /* slotamtN: its amount x100 */
+        *got = (int)(slot_amt[(atoi(what + 7) + 15) % 16] * 100.0f + 0.5f);
+    else if (!strncmp(what, "slotext", 7))
+        *got = slot_ext[(atoi(what + 7) + 15) % 16] > 0.0f;
+    else if (!strncmp(what, "knob", 4))
         *got = (int)(knob[(atoi(what + 4) + 7) % 8] * 100.0f + (knob[(atoi(what + 4) + 7) % 8] < 0 ? -0.5f : 0.5f));
-    else if (!strncmp(what, "fader", 5))
-        *got = (int)(fad[(atoi(what + 5) + 3) % 4] * 127.0f + 0.5f);
+    else if (!strncmp(what, "fv", 2))        /* fvN (1..6): D.LEVEL CUTOFF PAN ENV DETUNE FXMIX x100 */
+        *got = (int)(fv[(atoi(what + 2) + 5) % 6] * 100.0f + 0.5f);
+    else if (!strcmp(what, "held"))
+        *got = (int)nheld;
     else if (!strcmp(what, "cal"))
         *got = ui.cal;
     else if (!strcmp(what, "pw_c"))
         *got = set.pw_c;
-    else if (!strcmp(what, "held"))
-        *got = (int)nheld;
+    else if (!strcmp(what, "runaway"))
+        *got = ui.runaway;
+    else if (!strcmp(what, "logs"))
+        *got = (int)log_count;
     else
         return 0;
     return 1;

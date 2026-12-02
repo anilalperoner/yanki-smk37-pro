@@ -18,8 +18,10 @@ mkdir -p "$OUT" build/wav build/sim
 FAIL=0
 run() { n="$1"; shift; if "$@" > "$OUT/$n.log" 2>&1; then echo "  ok   $n"; else echo "  FAIL $n"; tail -20 "$OUT/$n.log"; FAIL=1; fi; }
 run engine sh -c "cc -O2 -Wall -Wextra -Werror -Iapp/dsp -Ibase/include tests/render.c app/dsp/yk.c -o $OUT/render -lm && $OUT/render build/wav"
+mkdir -p build/fxwav
+run effects sh -c "cc -O2 -Wall -Wextra -Werror -Iapp/dsp -Ibase/include tests/render_fx.c app/dsp/yk.c app/dsp/fx.c -o $OUT/render_fx -lm && $OUT/render_fx build/fxwav"
 ./build.sh > "$OUT/build.log" 2>&1 || { echo "  FAIL build"; tail -20 "$OUT/build.log"; exit 1; }
-cp app/build/yanki-smk37-0.1.fwsc "$OUT/yanki-smk37.fwsc"
+cp app/build/yanki-smk37-"${VERSION:-0.2}".fwsc "$OUT/yanki-smk37.fwsc"
 ./build.sh --host > "$OUT/build-host.log" 2>&1 || { echo "  FAIL build --host"; exit 1; }
 app/build/host/yanki-smk37_host tests/scenarios/smk37.txt build/sim > "$OUT/controls.log" 2>&1 || true
 if grep -q "EXPECTATIONS FAILED\|^FAIL" "$OUT/controls.log"; then echo "  FAIL controls"; grep FAIL "$OUT/controls.log"; FAIL=1; else echo "  ok   controls (simulator)"; fi

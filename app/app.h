@@ -12,7 +12,8 @@
 
 #define APP_NAME "YANKI"
 #define APP_SPLASH_RGB RGB(255, 96, 40)
-#define APP_BLOCK 128u                   /* frames per audio block: 2.9 ms at 44.1 kHz */
+#define APP_BLOCK 128u
+#define APP_CANVAS_PX (240u * 240u)       /* the whole screen in one canvas (115 KB of the pool): one blit a frame */                   /* frames per audio block: 2.9 ms at 44.1 kHz */
 
 /* the store: the app's settings, the panel calibration (the platform's), Bluetooth's (unused: built without it).
  * Every object in the SMK's store window 0x9D000..0xBAFFF (felucca-bsp boards/smk37/smk_board.h), an A/B pair each */
