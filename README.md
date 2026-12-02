@@ -71,7 +71,8 @@ Problems installing or playing: [open an issue](../../issues/new/choose). What c
 1. **Make a full flash backup first** (section 3 of the
    [port kit's update and recovery guide](https://github.com/genkigenki/fm1-to-smk37/blob/main/docs/02-update-and-recovery.md)):
    two 1 MiB dumps with the same SHA-256, kept in two places. `0xC0000–0xC1FFF` (Bluetooth pairing and calibration)
-   is unique to your unit.
+   is unique to your unit. One command on Linux, with a check:
+   [smk37-first-backup](https://github.com/anilalperoner/smk37-first-backup).
 2. **Start from the stock firmware V016** (`SMK-37 Pro_016`). If another custom firmware is installed, go back to
    V016 first.
 
@@ -123,6 +124,11 @@ never go into the repository.
 | `docs/audio/`, `docs/img/` | the recordings and the screens above |
 | `.github/ISSUE_TEMPLATE/` | the forms for an issue |
 | `fmhub.json` | the card on The Firmware Hub |
+
+## Write your own
+
+YANKI's way from fm1-base to the SMK-37: [smk37-porting-guide](https://github.com/anilalperoner/smk37-porting-guide).
+A starter firmware that reads every control: [hello-smk37](https://github.com/anilalperoner/hello-smk37).
 
 ## Credits and licence
 
