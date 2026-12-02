@@ -27,7 +27,7 @@ turns the keyboard into a small monophonic synth in the spirit of the pocket ana
 - Every sound is synthesized: no samples
 - Identity `SMK-37 Pro_9XY` from the version X.Y (0.6: `SMK-37 Pro_906`): the installer's `--info` tells it apart
 
-Unofficial; not affiliated with or endorsed by M-VAVE. **Beta**: 0.1 runs on one SMK-37 Pro; 0.2, 0.4 and 0.5 too; 0.6 (the key, the MIDI clock) is tested on a computer: the engine,
+Unofficial; not affiliated with or endorsed by M-VAVE. **Beta**: 0.1 runs on one SMK-37 Pro; 0.2 and 0.4 too; 0.5 and 0.6 (the feedback, the key, the MIDI clock) are tested on a computer: the engine,
 the controls (in a simulator) and the flash safety (on a real unit's flash image).
 
 Full control map: [YANKI.md](YANKI.md).
@@ -47,7 +47,7 @@ Download `yanki-smk37-0.6.fwsc` from the [releases](../../releases), check its S
 
 ```
 python3 fm1_install.py yanki-smk37-0.6.fwsc
-python3 fm1_install.py --info      # the running identity: SMK-37 Pro_903
+python3 fm1_install.py --info      # the running identity: SMK-37 Pro_906
 ```
 
 (`fm1_install.py` is fm1-base's installer with the SMK-37 layer, in `base/tools/` after `scripts/bootstrap.sh`;
