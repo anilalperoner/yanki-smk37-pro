@@ -1,0 +1,114 @@
+# YANKI on the simulated SMK-37 (tests/run.sh): every control does what YANKI.md says
+wait 300
+fader 3 127
+fader 0 50
+fader 1 60
+fader 2 0
+wait 100
+expect master 0
+expect_smk master 4096
+fader 3 0
+wait 50
+expect master -999
+expect_smk master 0
+fader 3 64
+wait 50
+expect master -300
+wav play.wav
+shot 00-start.png
+# keys: mono, the last pressed plays, back to the one still held
+smkkey 12 down 100
+wait 200
+expect note 60
+smkkey 16 down 90
+wait 200
+expect note 64
+smkkey 16 up
+wait 100
+expect note 60
+smkkey 12 up
+wait 300
+expect note -1
+expect held 0
+# knobs
+knob K4 -20 100
+wait 50
+expect knob4 42
+knob K5 30
+wait 50
+expect knob5 65
+knob K1 3
+wait 50
+expect knob1 300
+knob K1 -3
+knob K6 5
+knob K7 10
+wait 50
+expect knob7 50
+shot 01-knobs.png
+# buttons
+smkbtn PATCH tap
+wait 50
+expect wave 1
+smkbtn CHORD tap
+wait 50
+expect lfo_wave 1
+smkbtn NOTE_REPEAT tap
+wait 50
+expect lfo_to 1
+smkbtn OCT+ tap
+wait 50
+expect oct 1
+smkkey 0 down 110
+wait 100
+expect note 60
+# pads: held, then latched with SCALE
+pad 0 down 120
+wait 50
+expect pads 1
+pad 0 up
+wait 50
+expect pads 0
+smkbtn SCALE press
+pad 1 tap 100
+smkbtn SCALE release
+wait 50
+expect latched 2
+expect pads 2
+shot 02-freeze.png
+pad 1 tap 100
+wait 50
+expect latched 0
+pad 2 down 127
+wait 1500
+pad 2 up
+smkkey 0 up
+wait 1000
+pad 7 tap
+wait 100
+expect pads 0
+# the wheels
+smkkey 24 down 100
+bend 8191
+mod 127
+wait 400
+bend 0
+mod 0
+smkkey 24 up
+wait 800
+# KNOB BANK x3: the pitch wheel taught (the simulator's wheel never moves: not taught, the steps go round)
+smkbtn KNOB_BANK tap
+wait 50
+expect cal 1
+smkbtn KNOB_BANK tap
+smkbtn KNOB_BANK tap
+wait 50
+expect cal 3
+smkbtn KNOB_BANK tap
+wait 50
+expect cal 0
+expect pw_c 0
+wait 1300
+smk
+shot 03-end.png
+wavstop

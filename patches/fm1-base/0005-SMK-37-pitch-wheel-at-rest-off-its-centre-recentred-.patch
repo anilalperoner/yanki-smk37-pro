@@ -1,0 +1,46 @@
+From 1e5d0d07ce78fa3deb214a502b1dd2666d2d63bf Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?An=C4=B1l=20Alper=20=C3=96ner?= <smk37-port@localhost>
+Date: Tue, 1 Dec 2026 23:34:44 +0300
+Subject: [PATCH 5/7] SMK-37: pitch wheel at rest off its centre: recentred
+ after 250 ms still
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_017frr3CCfNfZ1BYtC4roL1u
+---
+ device/plat_fm1.c | 13 ++++++++++++-
+ 1 file changed, 12 insertions(+), 1 deletion(-)
+
+diff --git a/device/plat_fm1.c b/device/plat_fm1.c
+index 75d0a83..4d2e1e5 100644
+--- a/device/plat_fm1.c
++++ b/device/plat_fm1.c
+@@ -308,7 +308,8 @@ int32_t plat_smk_enc(int k) { return k >= 0 && k < (int)SMK_NENC ? smk_enc_take(
+  * where it rests at power-on and follows slow drift at rest, each side's range widens to what it has seen; the mod
+  * wheel's ends the same (up reads lower) */
+ static struct {
+-    int32_t c, lo, hi;                              /* pitch: centre, the lowest and highest seen */
++    int32_t c, lo, hi, last;                        /* pitch: centre, the lowest and highest seen, the last move */
++    uint32_t t;                                     /* (when it moved last) */
+     int32_t mlo, mhi;                               /* mod: the ends seen */
+     uint8_t init, slow;
+ } whl;
+@@ -329,6 +330,16 @@ int32_t plat_smk_bend(void)
+     if (r > whl.hi)
+         whl.hi = r;
+     d = r - whl.c;
++    /* the spring lets go of the wheel a little off its centre, and not always the same: a wheel that has held still
++       for 250 ms in the inner third of its travel is at rest there, its new centre (the bend back to 0) */
++    if (r - whl.last > 3 || whl.last - r > 3) {
++        whl.last = r;
++        whl.t = plat_ms();
++    } else if (plat_ms() - whl.t > 250u && d != 0 &&
++               (d > 0 ? d * 3 < whl.hi - whl.c : -d * 3 < whl.c - whl.lo)) {
++        whl.c = r;
++        d = 0;
++    }
+     if (d > -20 && d < 20) {                        /* at rest: nothing bends; the centre follows the wheel only */
+         if (++whl.slow >= 16u) {                    /* slowly (a push passes this band long before), so a spring */
+             whl.slow = 0;                           /* that stops a little off still ends the bend */
+-- 
+2.43.0
+

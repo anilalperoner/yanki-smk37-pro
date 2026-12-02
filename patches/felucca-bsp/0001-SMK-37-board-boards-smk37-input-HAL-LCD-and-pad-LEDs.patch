@@ -1,0 +1,1054 @@
+From 558d4728684db47e8add7945045c996b059965ef Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?An=C4=B1l=20Alper=20=C3=96ner?= <smk37-port@localhost>
+Date: Tue, 1 Dec 2026 21:26:21 +0300
+Subject: [PATCH 1/2] SMK-37 board: boards/smk37 (input HAL, LCD and pad LEDs,
+ flash map), the update path for the SMK
+
+boards/smk37: the M-VAVE SMK-37 Pro's input HAL under the FM-1's names (37 velocity keys with the factory
+calibration, 18 buttons and LEDs, 8 encoders, 16 pads, 4 faders, wheels, battery through the muxed ADC), its LCD
+pins and the pad LEDs on SPI1 group B, and smk_board.h: the flash map, the protected ranges with a second guard,
+the write windows of the app and the loader. chip/ota.c stages at 0xBB000 with the stock record name and refuses
+an FM-1 package on the SMK; the loader writes 0x4000..0x9CFFF and clears the VM's records only. Everything behind
+BOARD_SMK37: the FM-1 build is byte-identical.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_017frr3CCfNfZ1BYtC4roL1u
+---
+ boards/smk37/fm1_adc.h      |   6 +
+ boards/smk37/fm1_audio.h    |   5 +
+ boards/smk37/fm1_input.h    | 640 ++++++++++++++++++++++++++++++++++++
+ boards/smk37/fm1_jack.h     |   6 +
+ boards/smk37/fm1_lcd_hw.h   | 115 +++++++
+ boards/smk37/fm1_led_anim.h |   4 +
+ boards/smk37/smk_board.h    |  74 +++++
+ chip/ota.c                  |  16 +
+ loader/ldr_core.c           |  12 +
+ loader/ldr_screen.c         |   4 +
+ loader/loader.c             |  12 +
+ 11 files changed, 894 insertions(+)
+ create mode 100644 boards/smk37/fm1_adc.h
+ create mode 100644 boards/smk37/fm1_audio.h
+ create mode 100644 boards/smk37/fm1_input.h
+ create mode 100644 boards/smk37/fm1_jack.h
+ create mode 100644 boards/smk37/fm1_lcd_hw.h
+ create mode 100644 boards/smk37/fm1_led_anim.h
+ create mode 100644 boards/smk37/smk_board.h
+
+diff --git a/boards/smk37/fm1_adc.h b/boards/smk37/fm1_adc.h
+new file mode 100644
+index 0000000..f96a66a
+--- /dev/null
++++ b/boards/smk37/fm1_adc.h
+@@ -0,0 +1,6 @@
++/* SPDX-License-Identifier: MPL-2.0
++ * Copyright (C) 2026 CHOPPAH SMK-37 port contributors */
++/* SMK-37: the converter belongs to the input scan (three muxes: pads, faders, wheels, the battery), so fm1_adc_init,
++ * fm1_adc_read and FM1_ADC_* live in fm1_input.h. This header only keeps the FM-1's include working. */
++#pragma once
++#include "fm1_input.h"
+diff --git a/boards/smk37/fm1_audio.h b/boards/smk37/fm1_audio.h
+new file mode 100644
+index 0000000..6bc53dc
+--- /dev/null
++++ b/boards/smk37/fm1_audio.h
+@@ -0,0 +1,5 @@
++/* SPDX-License-Identifier: MPL-2.0
++ * Copyright (C) 2026 CHOPPAH SMK-37 port contributors */
++/* SMK-37: the FM-1's audio path (DAC, output stage, sample rate) unchanged (kit docs/01-hardware.md, section 8). */
++#pragma once
++#include "../fm1/fm1_audio.h"
+diff --git a/boards/smk37/fm1_input.h b/boards/smk37/fm1_input.h
+new file mode 100644
+index 0000000..585f8ee
+--- /dev/null
++++ b/boards/smk37/fm1_input.h
+@@ -0,0 +1,640 @@
++/* SPDX-License-Identifier: MPL-2.0
++ * Copyright (C) 2026 CHOPPAH SMK-37 port contributors */
++/* SMK-37 Pro input HAL, under the FM-1's names (fm1_in, fm1_input_init, fm1_input_tick, fm1_enc_take,
++ * fm1_input_edges, fm1_input_note_edges) so that fm1-base's device layer keeps its shape, plus the SMK's own:
++ * 37 velocity keys, 18 buttons and 19 button LEDs, 8 encoders, 16 pads with velocity and pressure, 4 faders, the
++ * pitch and mod wheels, the battery. Written from the fm1-to-smk37 kit's hardware map (docs/01-hardware.md).
++ *
++ * The matrix: 4 x 74HC595 (32 bits) shifted by SPI2 group C (PA3 CLK, PA4 DO) with DMA, latched on PA1, /OE PA0
++ * low; 16 columns (bits 31..16, active low, one-hot) x 8 rows read back on PA2, PA5, PA6, PA7, PA9, PH6, PH8, PH9
++ * (pull-ups, low = closed). The low 16 bits drive the button LED lines (active low) and, in bits 5..3, the address
++ * of the three analog muxes. A key, button or encoder contact is a code col << 4 | row.
++ *
++ * fm1_input_tick() runs from the 10 kHz timer, one column a tick, in this order (the kit's: with it the codes of
++ * the tables apply as they are): take the last tick's conversion, read the rows, latch the word shifted at the
++ * last tick, start this slot's conversion, then the DMA of the next column's word. 16 ticks = a frame (1.6 ms):
++ * keys, buttons and encoders are judged once a frame. The analog side converts one of 24 slots (8 mux addresses x
++ * 3 channels) a tick: each pad, fader and wheel is read every 2.4 ms.
++ *
++ * Button LEDs: two groups on two commons (the second USB PHY's pads as GPIO, register 0x16A0C bits 17 / 18, low =
++ * on); one frame shows group 0, the next group 1.
++ *
++ * Pins the SMK uses as matrix rows (PA9, PH6, PH8, PH9) are never driven, PB1 (charger, reset) never touched, PC9
++ * stays an analog input. */
++#pragma once
++#include <stdint.h>
++#include "fm1_cc.h"
++#include "fm1_time.h"
++#include "fm1_gpio.h"
++
++#ifndef FM1_INPUT_HZ
++#define FM1_INPUT_HZ 10000u
++#endif
++#if FM1_INPUT_HZ != 10000
++#error "SMK-37: the input scan runs at 10 kHz only (fm1.toml input_hz)"
++#endif
++#ifndef FM1_INPUT_IDLE
++#define FM1_INPUT_IDLE() ((void)0)
++#endif
++
++#define SMK_SPI2_CON (*(volatile uint32_t *)0x11E00u)
++#define SMK_SPI2_BAUD (*(volatile uint32_t *)0x11E04u)
++#define SMK_SPI2_ADR (*(volatile uint32_t *)0x11E0Cu)
++#define SMK_SPI2_CNT (*(volatile uint32_t *)0x11E10u)
++#define SMK_IOMAP_CON1 (*(volatile uint32_t *)0x51020u)
++#define SMK_USBIO_CON (*(volatile uint32_t *)0x16A0Cu)
++#define SMK_ADC_CON (*(volatile uint32_t *)0x13100u)
++#define SMK_ADC_RES (*(volatile uint32_t *)0x13104u)
++#define SMK_WLA_CON0 (*(volatile uint32_t *)0x11900u)
++
++#define FM1_NCOL 16u              /* matrix columns */
++#define SMK_NBTN 18u
++#define SMK_NKEY 37u              /* the keybed: 0 = C3 .. 36 = C6 */
++#define SMK_NENC 8u               /* K1..K8 */
++#define SMK_NPAD 16u              /* hardware pads: 0..7 the top row, 8..15 the bottom, left to right */
++#define SMK_NLED 19u
++#define SMK_NFADER 4u
++#define SMK_KEY_F3 5u             /* keybed keys 5..31 are the FM-1's 27 note keys (bits 0..26 of fm1_in.notes) */
++#define FM1_NENC 7u               /* the FM-1's panel encoders: K2..K8 (K1 is MASTER) */
++#define FM1_NKEY 41u              /* (the FM-1's id space, for shared code that sizes tables by it) */
++enum { SMK_BTN_KNOB_BANK = 0, SMK_BTN_FADER_BANK = 1, SMK_BTN_LEFT = 2, SMK_BTN_RIGHT = 3, SMK_BTN_OCT_DOWN = 4,
++       SMK_BTN_OCT_UP = 5, SMK_BTN_ARP = 6, SMK_BTN_NOTE_REPEAT = 7, SMK_BTN_SCALE = 8, SMK_BTN_CHORD = 9,
++       SMK_BTN_GLOBE = 10, SMK_BTN_BT = 11, SMK_BTN_PATCH = 12, SMK_BTN_PARA = 13, SMK_BTN_FX = 14, SMK_BTN_SEQ = 15,
++       SMK_BTN_PLAY = 16, SMK_BTN_REC = 17 };
++#define FM1_OCT_BOTH (1u << SMK_BTN_OCT_DOWN | 1u << SMK_BTN_OCT_UP)
++#define SMK_DEB_PRESS 2u          /* frames: a button press (~3 ms) */
++#define SMK_DEB_RELEASE 4u        /* frames: a button release (~6 ms) */
++#define SMK_KEY_REL 3u            /* frames with contact 1 open: a key release (~5 ms) */
++#define SMK_REST_FRAMES 625u      /* ~1 s still off the detent state: that is the detent */
++#define SMK_ENC_GO 14u            /* a two-state jump goes the way of a click this recent (~22 ms) */
++
++/* ------------------------------------------------------------------ tables (kit, docs/01-hardware.md) --- */
++#define SMK_COLW(c) (~((c) < 8u ? 0x01000000u << (c) : 0x00010000u << ((c) - 8u)))
++static const uint8_t SMK_KEYC[SMK_NKEY][2] = {   /* key k: first contact, second contact */
++    {0x10, 0x52}, {0x20, 0x72}, {0x30, 0x92}, {0x40, 0xb2}, {0x50, 0xd2}, {0x60, 0xf2}, {0x70, 0xe2},
++    {0x80, 0xc2}, {0x90, 0xa2}, {0xa0, 0x82}, {0xc0, 0x62}, {0xd0, 0x42}, {0xe0, 0x22}, {0xf0, 0x12},
++    {0xb0, 0x32}, {0x11, 0x33}, {0x21, 0x43}, {0x31, 0x53}, {0x41, 0x63}, {0x51, 0x73}, {0x61, 0x83},
++    {0x71, 0x93}, {0x81, 0xa3}, {0x91, 0xb3}, {0xa1, 0xc3}, {0xb1, 0xd3}, {0xc1, 0xe3}, {0xd1, 0x23},
++    {0xe1, 0x13}, {0xf1, 0x14}, {0x64, 0x24}, {0x74, 0x34}, {0x84, 0x44}, {0x94, 0x54}, {0xa4, 0xd4},
++    {0xb4, 0xf4}, {0xc4, 0xe4},
++};
++static const uint8_t SMK_BTNC[SMK_NBTN] = {0x26, 0x76, 0x96, 0x56, 0x66, 0x36, 0x75, 0x65, 0x25,
++                                           0x45, 0x15, 0x86, 0x95, 0x55, 0x85, 0x35, 0x16, 0x46};
++static const uint8_t SMK_ENCC[SMK_NENC][2] = {{0x97, 0xa7}, {0x37, 0x47}, {0x17, 0x27}, {0xb7, 0xc7},
++                                              {0x57, 0x67}, {0x77, 0x87}, {0xd7, 0xe7}, {0xf7, 0x07}};
++/* button LED i: group << 4 | bit of the word's low half. 0..17 = the buttons' own (SEQ PLAY's green at 16, SEQ
++ * REC's red at 17), 18 = SEQ PLAY's red */
++static const uint8_t SMK_LEDC[SMK_NLED] = {0x0c, 0x12, 0x00, 0x10, 0x0d, 0x1d, 0x02, 0x01, 0x09, 0x08,
++                                           0x0b, 0x0a, 0x11, 0x19, 0x18, 0x1a, 0x1c, 0x1b, 0x1e};
++static const uint8_t SMK_PADMUX[8] = {1, 2, 3, 0, 4, 7, 5, 6};   /* mux address -> top-row pad (mux A); +8 mux B */
++static const uint8_t SMK_FADMUX[4] = {1, 2, 3, 0};               /* mux C address 0..3 -> fader index */
++enum { SMK_ADC_PADA = 1, SMK_ADC_PADB = 8, SMK_ADC_MUXC = 2 };
++
++/* ------------------------------------------------------------------ state --- */
++/* what the main loop reads (RAM: small) */
++static volatile struct {
++    uint32_t notes;              /* keybed keys 5..31 held: bit n = note key n (0 = F3 .. 26 = G5) */
++    uint32_t buttons;            /* debounced: bit i = button i (SMK_BTN_*) */
++    uint32_t pressed, released;  /* button edges since fm1_input_edges() */
++    uint32_t notes_pressed;      /* note-key press edges since fm1_input_note_edges() */
++    uint32_t keys_lo, keys_hi;   /* all 37 keys held: keys 0..31, 32..36 */
++    uint32_t kpress_lo, kpress_hi;   /* their press edges since smk_keys_take() */
++    uint32_t pads, pad_pressed;  /* pads held, their press edges since smk_pads_take() */
++    uint32_t frames;
++} fm1_in;
++/* the scan's working state: in the pool (main RAM is short); fm1_input_init clears it */
++typedef struct {
++    uint8_t raw[FM1_NCOL];       /* the last frame, rows packed, 1 = closed */
++    uint8_t ks_stab[SMK_NKEY], ks_rel[SMK_NKEY];
++    uint32_t ks_t1[SMK_NKEY];    /* fm1_ticks() when contact 1 closed */
++    uint8_t key_vel[SMK_NKEY];   /* MIDI velocity 1..127 of each key's last press */
++    uint8_t cnt[SMK_NBTN];
++    uint8_t enc_prev[SMK_NENC], enc_last[SMK_NENC], enc_rest[SMK_NENC];
++    uint16_t enc_still[SMK_NENC];
++    int8_t enc_sub[SMK_NENC], enc_dir[SMK_NENC];
++    int16_t enc_steps[SMK_NENC]; /* + = clockwise (B leads) */
++    uint32_t enc_dfr[SMK_NENC];
++    uint16_t pad_raw[SMK_NPAD], pad_base[SMK_NPAD], pad_peak[SMK_NPAD];
++    uint8_t pad_st[SMK_NPAD], pad_low[SMK_NPAD], pad_vel[SMK_NPAD], pad_press[SMK_NPAD];
++    int16_t fad_acc[SMK_NFADER];
++    uint16_t fad_hist[SMK_NFADER][2], fad_raw[SMK_NFADER];
++    uint8_t fader[SMK_NFADER];   /* 0..127 */
++    uint8_t fad_seen[SMK_NFADER];
++    uint16_t wheel[2], pedal, batt;   /* raw 0..1023 (mux C 4, 5, 6, 7), lightly smoothed */
++    uint16_t trim_pad[SMK_NPAD][5], trim_key[SMK_NKEY][5];   /* the factory curves (USRTRIM, or the defaults) */
++    uint32_t adc_ok, adc_miss;
++    uint32_t ledw[2];            /* per LED group: the word's low half, LED lines active low; high half all ones */
++    uint32_t muxw;               /* the mux address, ANDed into the word (bits 3..5) */
++    uint32_t leds;               /* the main loop's: bit i = LED i lit */
++    uint32_t word;               /* the DMA's source */
++    uint8_t col, grp, slot, adc_slot, trim_ok;
++} smk_scan_t;
++static smk_scan_t smk_s __attribute__((section(".pool")));
++
++/* ------------------------------------------------------------------ pins --- */
++static void smk__in_pu(uint32_t port, uint32_t m)
++{
++    FM1_PR(port, FM1_DIE) |= m;
++    FM1_PR(port, FM1_DIR) |= m;
++    FM1_PR(port, FM1_PD) &= ~m;
++    FM1_PR(port, FM1_PU) |= m;
++}
++static void smk__out(uint32_t port, uint32_t m)   /* an output, low */
++{
++    FM1_PR(port, FM1_DIE) |= m;
++    FM1_PR(port, FM1_PU) &= ~m;
++    FM1_PR(port, FM1_PD) &= ~m;
++    FM1_PR(port, FM1_OUT) &= ~m;
++    FM1_PR(port, FM1_DIR) &= ~m;
++}
++static void smk__analog_in(uint32_t port, uint32_t m)
++{
++    FM1_PR(port, FM1_DIE) &= ~m;
++    FM1_PR(port, FM1_DIR) |= m;
++    FM1_PR(port, FM1_PD) &= ~m;
++    FM1_PR(port, FM1_PU) &= ~m;
++}
++FM1_INLINE void smk__common(uint32_t grp)         /* 0 / 1: that group's common on (low), the other off; 2: both off */
++{
++    uint32_t v = SMK_USBIO_CON | 0x1000Fu | (1u << 17) | (1u << 18);
++    if (grp < 2u)
++        v &= ~(1u << (17u + grp));
++    SMK_USBIO_CON = v;
++}
++FM1_INLINE uint32_t smk__rows(void)               /* row bits 0..7, 1 = closed */
++{
++    uint32_t a = FM1_PR(FM1_PA, FM1_IN), h = FM1_PR(FM1_PH, FM1_IN), r;
++    r = ((a >> 2) & 1u) | ((a >> 4) & 0x0Eu) | ((a >> 5) & 0x10u) |      /* PA2 -> 0; PA5..7 -> 1..3; PA9 -> 4 */
++        ((h >> 1) & 0x20u) | ((h >> 2) & 0xC0u);                         /* PH6 -> 5; PH8, PH9 -> 6, 7 */
++    return ~r & 0xFFu;
++}
++FM1_INLINE void smk__shift(uint32_t col)
++{
++    smk_s.word = SMK_COLW(col) & (0xFFFF0000u | smk_s.ledw[smk_s.grp]) & smk_s.muxw;
++    SMK_SPI2_CON |= 0x4000u;
++    SMK_SPI2_ADR = (uint32_t)(uintptr_t)&smk_s.word;
++    SMK_SPI2_CNT = 4u;
++}
++FM1_INLINE void smk__latch(void)
++{
++    FM1_PR(FM1_PA, FM1_OUT) |= 1u << 1;
++    FM1_PR(FM1_PA, FM1_OUT) &= ~(1u << 1);
++}
++FM1_INLINE uint32_t smk__closed(uint32_t code) { return (smk_s.raw[code >> 4] >> (code & 15u)) & 1u; }
++
++/* ------------------------------------------------------------- velocity --- */
++/* the stock lookup: a 5-point rising curve t, x -> 1..1023 */
++static uint32_t smk_curve(const uint16_t *t, uint32_t x)
++{
++    uint32_t i = 0, v;
++    while (i < 5u && x > t[i])
++        i++;
++    if (i == 0u)
++        return 1u;
++    if (i == 5u)
++        return 1023u;
++    v = (i - 1u) * 256u + ((x - t[i - 1u]) << 8) / (uint32_t)(t[i] - t[i - 1u]);
++    return v ? v : 1u;
++}
++FM1_INLINE uint32_t smk_vel7(uint32_t v10) { return v10 >> 3 ? v10 >> 3 : 1u; }
++
++static void smk_trim_defaults(void)
++{
++    static const uint16_t P[5] = {50, 550, 720, 850, 950}, K[5] = {5, 640, 800, 920, 980};
++    uint32_t i, j;
++    for (i = 0; i < SMK_NPAD; i++)
++        for (j = 0; j < 5u; j++)
++            smk_s.trim_pad[i][j] = P[j];
++    for (i = 0; i < SMK_NKEY; i++)
++        for (j = 0; j < 5u; j++)
++            smk_s.trim_key[i][j] = K[j];
++}
++/* the factory record as read from flash 0xC1000 (0x22C bytes): taken only when "trimdat" is there and every curve
++ * rises strictly (the stock rule). Never written back. 1: taken */
++static int smk_trim_load(const uint8_t *rec)
++{
++    static const char M[8] = "trimdat";
++    uint32_t i, j, ok = 1;
++    for (i = 0; i < 8u; i++)
++        ok &= rec[0x224u + i] == (uint8_t)M[i];
++    for (i = 0; ok && i < SMK_NPAD + SMK_NKEY; i++)
++        for (j = 1; j < 5u; j++) {
++            const uint8_t *p = rec + 8u + i * 10u + 2u * j;
++            ok &= (uint32_t)(p[0] | p[1] << 8) > (uint32_t)(p[-2] | p[-1] << 8);
++        }
++    if (!ok)
++        return 0;
++    for (i = 0; i < SMK_NPAD + SMK_NKEY; i++)
++        for (j = 0; j < 5u; j++) {
++            uint16_t v = (uint16_t)(rec[8u + i * 10u + 2u * j] | rec[9u + i * 10u + 2u * j] << 8);
++            if (i < SMK_NPAD)
++                smk_s.trim_pad[i][j] = v;
++            else
++                smk_s.trim_key[i - SMK_NPAD][j] = v;
++        }
++    smk_s.trim_ok = 1;
++    return 1;
++}
++
++/* ------------------------------------------------------------------ init --- */
++static void fm1_input_init(void)
++{
++    uint32_t i;
++    uint8_t *z = (uint8_t *)&smk_s;
++    for (i = 0; i < sizeof smk_s; i++)
++        z[i] = 0;
++    fm1_in.notes = fm1_in.buttons = fm1_in.pressed = fm1_in.released = fm1_in.notes_pressed = 0;
++    fm1_in.keys_lo = fm1_in.keys_hi = fm1_in.kpress_lo = fm1_in.kpress_hi = fm1_in.pads = fm1_in.pad_pressed = 0;
++    smk_trim_defaults();
++    smk__out(FM1_PA, (1u << 0) | (1u << 1) | (1u << 3) | (1u << 4));     /* /OE low, latch, SPI2 CLK and DO */
++    smk__in_pu(FM1_PA, (1u << 2) | (1u << 5) | (1u << 6) | (1u << 7) | (1u << 9));
++    smk__in_pu(FM1_PH, (1u << 6) | (1u << 8) | (1u << 9));
++    smk__analog_in(FM1_PA, (1u << 8) | (1u << 10));                    /* ADC ch1 (mux A), ch2 (mux C) */
++    smk__analog_in(FM1_PC, 1u << 9);                                    /* ADC ch8 (mux B) */
++    smk_s.ledw[0] = smk_s.ledw[1] = 0xFFFFu;
++    smk_s.muxw = 0xFFFFFFC7u;                                           /* mux address 0 */
++    smk_s.adc_slot = 0xFF;
++    for (i = 0; i < SMK_NENC; i++)
++        smk_s.enc_prev[i] = smk_s.enc_last[i] = 0xFF;
++    for (i = 0; i < SMK_NPAD; i++)
++        smk_s.pad_base[i] = 100u;
++    for (i = 0; i < 2u; i++)
++        smk_s.wheel[i] = 0;
++    smk__common(2);
++    SMK_IOMAP_CON1 = (SMK_IOMAP_CON1 & ~0x30000u) | 0x20000u;           /* SPI2 group C: PA3 / PA4 */
++    SMK_SPI2_CON = 0x4020u;                                             /* master, transmit, no IRQ */
++    SMK_SPI2_BAUD = 5u;
++    SMK_SPI2_CON |= 1u;
++    smk__shift(0);
++}
++
++/* ------------------------------------------------------------------ frame --- */
++static void smk__key_event(uint32_t k, uint32_t vel)     /* vel 0: released */
++{
++    uint32_t bit = 1u << (k & 31u);
++    volatile uint32_t *held = k < 32u ? &fm1_in.keys_lo : &fm1_in.keys_hi;
++    if (vel) {
++        smk_s.key_vel[k] = (uint8_t)vel;
++        *held |= bit;
++        if (k < 32u)
++            fm1_in.kpress_lo |= bit;
++        else
++            fm1_in.kpress_hi |= bit;
++    } else {
++        *held &= ~bit;
++    }
++    if (k >= SMK_KEY_F3 && k < SMK_KEY_F3 + 27u) {
++        uint32_t n = 1u << (k - SMK_KEY_F3);
++        if (vel) {
++            fm1_in.notes |= n;
++            fm1_in.notes_pressed |= n;
++        } else {
++            fm1_in.notes &= ~n;
++        }
++    }
++}
++
++static void smk__keys(uint32_t now)
++{
++    uint32_t k;
++    for (k = 0; k < SMK_NKEY; k++) {
++        uint32_t s = smk__closed(SMK_KEYC[k][0]) | smk__closed(SMK_KEYC[k][1]) << 1, st = smk_s.ks_stab[k];
++        if (s == 2u)
++            s = 3u;                                   /* contact 2 alone: as both */
++        if (s == st) {
++            smk_s.ks_rel[k] = 0;
++            continue;
++        }
++        if (s == 0u) {                                /* contact 1 open: released after a few frames */
++            if (++smk_s.ks_rel[k] < SMK_KEY_REL)
++                continue;
++            smk_s.ks_rel[k] = 0;
++            smk_s.ks_stab[k] = 0;
++            if (st == 3u)
++                smk__key_event(k, 0);
++            continue;
++        }
++        smk_s.ks_rel[k] = 0;
++        if (st == 0u)
++            smk_s.ks_t1[k] = now;                     /* contact 1 made (or both at once) */
++        if (s == 3u && st != 3u) {                    /* contact 2 made: the note, timed from contact 1 (0.1 ms units) */
++            uint32_t T = 10u + (now - smk_s.ks_t1[k]) / (100u * FM1_TICKS_PER_US);
++            uint32_t x = T <= 0x3FEu ? 0x3FFu - T : 1u;
++            smk__key_event(k, smk_vel7(smk_curve(smk_s.trim_key[k], x)));
++        }
++        if (s == 1u && st == 3u)
++            continue;                                 /* back to contact 1 only: still down */
++        smk_s.ks_stab[k] = (uint8_t)s;
++    }
++}
++
++static void smk__buttons(void)
++{
++    uint32_t i;
++    for (i = 0; i < SMK_NBTN; i++) {
++        uint32_t closed = smk__closed(SMK_BTNC[i]), bit = 1u << i, on = (fm1_in.buttons & bit) != 0u;
++        if (closed == on) {
++            smk_s.cnt[i] = 0;
++            continue;
++        }
++        if (++smk_s.cnt[i] < (on ? SMK_DEB_RELEASE : SMK_DEB_PRESS))
++            continue;
++        smk_s.cnt[i] = 0;
++        fm1_in.buttons ^= bit;
++        if (on)
++            fm1_in.released |= bit;
++        else
++            fm1_in.pressed |= bit;
++    }
++}
++
++/* quadrature: the stock transition tables, a click = one whole cycle, counted when the knob is back on its rest
++ * state (a lost transition or two forgiven). K1 is a smooth knob without detents: the same count, a step a cycle */
++static void smk__encoders(void)
++{
++    uint32_t e;
++    for (e = 0; e < SMK_NENC; e++) {
++        uint32_t cur = smk__closed(SMK_ENCC[e][0]) << 1 | smk__closed(SMK_ENCC[e][1]), idx;
++        int8_t *sub = &smk_s.enc_sub[e];
++        if (cur != smk_s.enc_last[e]) {
++            smk_s.enc_last[e] = (uint8_t)cur;
++            smk_s.enc_still[e] = 0;
++        }
++        if (smk_s.enc_prev[e] == 0xFF) {
++            smk_s.enc_prev[e] = (uint8_t)cur;
++            smk_s.enc_rest[e] = (uint8_t)cur;
++        }
++        if (smk_s.enc_still[e] < 0xFFFFu && ++smk_s.enc_still[e] == SMK_REST_FRAMES && cur != smk_s.enc_rest[e]) {
++            smk_s.enc_rest[e] = (uint8_t)cur;
++            *sub = 0;
++        }
++        if (cur == smk_s.enc_prev[e])
++            continue;
++        idx = (uint32_t)smk_s.enc_prev[e] << 2 | cur;
++        if ((0x4182u >> idx) & 1u)
++            (*sub)++;
++        else if ((0x2814u >> idx) & 1u)
++            (*sub)--;
++        else {
++            int32_t d = *sub > 0 ? 1 : *sub < 0 ? -1 :
++                        (uint32_t)(fm1_in.frames - smk_s.enc_dfr[e]) <= SMK_ENC_GO ? smk_s.enc_dir[e] : 0;
++            *sub = (int8_t)(*sub + 2 * d);
++        }
++        smk_s.enc_prev[e] = (uint8_t)cur;
++        if (*sub > 100 || *sub < -100)
++            *sub = 0;
++        if (cur == smk_s.enc_rest[e]) {
++            int32_t n = *sub < 0 ? -*sub : *sub;
++            n = n >= 2 ? (n + 2) / 4 : 0;
++            smk_s.enc_steps[e] = (int16_t)(smk_s.enc_steps[e] + (*sub < 0 ? -n : n));
++            if (n) {
++                smk_s.enc_dir[e] = (int8_t)(*sub < 0 ? -1 : 1);
++                smk_s.enc_dfr[e] = fm1_in.frames;
++            }
++            *sub = 0;
++        }
++    }
++}
++
++static void smk__leds(void)                       /* the words for both groups; the next frame shows the other */
++{
++    uint32_t i, w0 = 0xFFFFu, w1 = 0xFFFFu, on = smk_s.leds;
++    for (i = 0; i < SMK_NLED; i++)
++        if ((on >> i) & 1u) {
++            uint32_t c = SMK_LEDC[i];
++            if (c >> 4)
++                w1 &= ~(1u << (c & 15u));
++            else
++                w0 &= ~(1u << (c & 15u));
++        }
++    smk_s.ledw[0] = w0 | 0x38u;                    /* (bits 3..5 are the mux address: ANDed in from muxw) */
++    smk_s.ledw[1] = w1 | 0x38u;
++    smk_s.grp ^= 1u;
++}
++
++static void smk__frame(void)
++{
++    smk__keys(fm1_ticks());
++    smk__buttons();
++    smk__encoders();
++    smk__leds();
++    fm1_in.frames++;
++}
++
++/* ---------------------------------------------------------------- analog --- */
++#define SMK_PAD_ON 24u            /* above the baseline: a hit starts */
++#define SMK_PAD_OFF 12u           /* below the baseline + this, twice: released */
++#define SMK_PAD_PEAKN 3u          /* samples for the peak */
++
++static void smk__pad(uint32_t p, uint32_t raw)
++{
++    uint32_t base = smk_s.pad_base[p], st = smk_s.pad_st[p];
++    smk_s.pad_raw[p] = (uint16_t)raw;
++    if (st == 0u) {
++        if (raw > base + SMK_PAD_ON) {
++            smk_s.pad_st[p] = 1;
++            smk_s.pad_peak[p] = (uint16_t)raw;
++        } else if (base > raw) {
++            smk_s.pad_base[p] = (uint16_t)(base - 1u);     /* the baseline follows (stock) */
++        } else if (base < smk_s.trim_pad[p][0]) {
++            smk_s.pad_base[p] = (uint16_t)(base + 2u);
++        }
++        return;
++    }
++    if (st < 0x80u) {
++        if (raw > smk_s.pad_peak[p])
++            smk_s.pad_peak[p] = (uint16_t)raw;
++        if (++st < SMK_PAD_PEAKN) {
++            smk_s.pad_st[p] = (uint8_t)st;
++            return;
++        }
++        smk_s.pad_st[p] = 0x80;
++        smk_s.pad_low[p] = 0;
++        smk_s.pad_vel[p] = (uint8_t)smk_vel7(smk_curve(smk_s.trim_pad[p], smk_s.pad_peak[p]));
++        fm1_in.pads |= 1u << p;
++        fm1_in.pad_pressed |= 1u << p;
++        return;
++    }
++    {
++        uint32_t pr = raw <= 0x200u ? raw >> 4 : (raw - 0x200u) / 4u + 32u;
++        smk_s.pad_press[p] = (uint8_t)(pr > 127u ? 127u : pr);
++    }
++    if (raw < base + SMK_PAD_OFF) {
++        if (++smk_s.pad_low[p] >= 2u) {
++            smk_s.pad_st[p] = 0;
++            smk_s.pad_press[p] = 0;
++            fm1_in.pads &= ~(1u << p);
++        }
++    } else {
++        smk_s.pad_low[p] = 0;
++    }
++}
++
++static void smk__fader(uint32_t f, uint32_t raw)
++{
++    uint32_t h0 = smk_s.fad_hist[f][0], h1 = smk_s.fad_hist[f][1], m, v;
++    int32_t acc = smk_s.fad_acc[f];
++    smk_s.fad_raw[f] = (uint16_t)raw;
++    smk_s.fad_hist[f][1] = (uint16_t)h0;
++    smk_s.fad_hist[f][0] = (uint16_t)raw;
++    m = raw > h0 ? (h0 > h1 ? h0 : raw > h1 ? h1 : raw) : (raw > h1 ? raw : h0 > h1 ? h1 : h0);   /* median of 3 */
++    if (!smk_s.fad_seen[f]) {
++        acc = (int32_t)m * 16;                          /* the first reading: no slide up from 0 */
++        smk_s.fad_seen[f] = 1;
++    }
++    acc += ((int32_t)m * 16 - acc) / 4;                 /* signed IIR, x16 */
++    smk_s.fad_acc[f] = (int16_t)acc;
++    v = (uint32_t)acc >> 7;                             /* /16 /8: 0..127 */
++    if (v > 127u)
++        v = 127u;
++    if (v > smk_s.fader[f] + 1u || v + 1u < smk_s.fader[f] || (v != smk_s.fader[f] && (v == 0u || v == 127u)))
++        smk_s.fader[f] = (uint8_t)v;                    /* a +-1 dead band, both ends reachable */
++}
++
++static void smk__analog(uint32_t slot, uint32_t raw)
++{
++    uint32_t a = slot / 3u, ch = slot % 3u;
++    if (ch == 0u)
++        smk__pad(SMK_PADMUX[a], raw);
++    else if (ch == 1u)
++        smk__pad(SMK_PADMUX[a] + 8u, raw);
++    else if (a < 4u)
++        smk__fader(SMK_FADMUX[a], raw);
++    else if (a < 6u) {
++        uint32_t w = smk_s.wheel[a - 4u];
++        smk_s.wheel[a - 4u] = (uint16_t)(w ? (uint32_t)((int32_t)w + ((int32_t)raw - (int32_t)w) / 4) : raw);
++    } else if (a == 6u)
++        smk_s.pedal = (uint16_t)raw;
++    else
++        smk_s.batt = (uint16_t)raw;
++}
++
++FM1_INLINE void smk__adc_start(uint32_t ch)
++{
++    SMK_ADC_CON = 0;
++    if (SMK_WLA_CON0 & (1u << 14))
++        SMK_WLA_CON0 &= ~(1u << 14);
++    SMK_ADC_CON = 0x400Du | ((ch & 0xFu) << 8);         /* the stock SMK timing: done in ~40 us */
++    SMK_ADC_CON |= 0x10u;
++    SMK_ADC_CON |= 0x40u;
++}
++
++/* ------------------------------------------------------------------- tick --- */
++static void fm1_input_tick(void)
++{
++    static const uint8_t CH[3] = {SMK_ADC_PADA, SMK_ADC_PADB, SMK_ADC_MUXC};
++    uint32_t col = smk_s.col, next, s, ns;
++    if (smk_s.adc_slot != 0xFF) {                       /* the last tick's conversion */
++        if (SMK_ADC_CON & 0x80u) {
++            smk_s.adc_ok++;
++            smk__analog(smk_s.adc_slot, SMK_ADC_RES & 0x3FFu);
++        } else {
++            smk_s.adc_miss++;
++        }
++        SMK_ADC_CON = 0x40u;
++        SMK_ADC_CON = 0;
++        smk_s.adc_slot = 0xFF;
++    }
++    smk_s.raw[col] = (uint8_t)smk__rows();
++    if (col == 0u)
++        smk__common(smk_s.grp);                         /* a new frame: its LED group */
++    smk__latch();
++    next = (col + 1u) & 15u;
++    smk_s.col = (uint8_t)next;
++    s = smk_s.slot;
++    ns = s + 1u == 24u ? 0u : s + 1u;
++    smk__adc_start(CH[s % 3u]);                         /* this slot: its mux address was latched just now */
++    smk_s.adc_slot = (uint8_t)s;
++    smk_s.slot = (uint8_t)ns;
++    smk_s.muxw = 0xFFFFFFC7u | (ns / 3u) << 3;          /* the next slot's address goes out with the next word */
++    if (next == 0u)
++        smk__frame();                                   /* (before the shift: column 0 carries the new LED group) */
++    smk__shift(next);
++}
++
++/* --------------------------------------------------------- main-loop side --- */
++static inline uint32_t fm1__lock(void)
++{
++    __asm__ volatile("cli" ::: "memory");
++    return 0;
++}
++static inline void fm1__unlock(uint32_t v)
++{
++    (void)v;
++    __asm__ volatile("csync\n\tsti" ::: "memory");
++}
++
++/* steps of the FM-1's panel encoder e (0..6 = K2..K8) since the last call, + = clockwise */
++static int32_t smk_enc_take(uint32_t k)            /* K1..K8 as 0..7 */
++{
++    uint32_t l = fm1__lock();
++    int32_t s = smk_s.enc_steps[k];
++    smk_s.enc_steps[k] = 0;
++    fm1__unlock(l);
++    return s;
++}
++static int32_t fm1_enc_take(uint32_t e) { return e < FM1_NENC ? smk_enc_take(e + 1u) : 0; }
++
++static uint32_t fm1_input_edges(uint32_t *released)
++{
++    uint32_t l = fm1__lock();
++    uint32_t p = fm1_in.pressed;
++    if (released)
++        *released = fm1_in.released;
++    fm1_in.pressed = fm1_in.released = 0;
++    fm1__unlock(l);
++    return p;
++}
++static uint32_t fm1_input_note_edges(void)
++{
++    uint32_t l = fm1__lock();
++    uint32_t p = fm1_in.notes_pressed;
++    fm1_in.notes_pressed = 0;
++    fm1__unlock(l);
++    return p;
++}
++static uint32_t smk_keys_take(uint32_t *hi)        /* the 37 keys' press edges: keys 0..31, *hi 32..36 */
++{
++    uint32_t l = fm1__lock();
++    uint32_t lo = fm1_in.kpress_lo;
++    *hi = fm1_in.kpress_hi;
++    fm1_in.kpress_lo = fm1_in.kpress_hi = 0;
++    fm1__unlock(l);
++    return lo;
++}
++static uint32_t smk_pads_take(void)                 /* the pads' press edges */
++{
++    uint32_t l = fm1__lock();
++    uint32_t p = fm1_in.pad_pressed;
++    fm1_in.pad_pressed = 0;
++    fm1__unlock(l);
++    return p;
++}
++static void smk_leds_set(uint32_t mask) { smk_s.leds = mask; }   /* bit i: LED i (one word: the ISR reads it whole) */
++
++/* fm1_adc.h's calls for main_fm1.c: the battery comes from mux C; MASTER has no pot here (K1 is an encoder) */
++enum { FM1_ADC_BATT = 3, FM1_ADC_MASTER = 4 };
++static volatile struct {
++    uint16_t con;
++    uint8_t pend;
++    uint16_t master, batt;
++} fm1_an;
++static void fm1_adc_init(void) {}
++static int32_t fm1_adc_read(uint32_t ch)
++{
++    if (ch == FM1_ADC_BATT)
++        return smk_s.batt ? (int32_t)smk_s.batt : -1;
++    return -1;
++}
++
++/* a full frame polled (before the timer runs) */
++static void fm1_input_scan(void)
++{
++    uint32_t i;
++    for (i = 0; i < FM1_NCOL; i++) {
++        uint32_t t0 = fm1_ticks();
++        fm1_input_tick();
++        while ((uint32_t)(fm1_ticks() - t0) < 100u * FM1_TICKS_PER_US)
++            FM1_INPUT_IDLE();
++    }
++}
+diff --git a/boards/smk37/fm1_jack.h b/boards/smk37/fm1_jack.h
+new file mode 100644
+index 0000000..98ba6dc
+--- /dev/null
++++ b/boards/smk37/fm1_jack.h
+@@ -0,0 +1,6 @@
++/* SPDX-License-Identifier: MPL-2.0
++ * Copyright (C) 2026 CHOPPAH SMK-37 port contributors */
++/* SMK-37: no headphone switch is known (PB5, the FM-1's, is the LCD's D/C line here): never read. */
++#pragma once
++#include <stdint.h>
++static inline uint32_t fm1_hp_in(void) { return 0; }
+diff --git a/boards/smk37/fm1_lcd_hw.h b/boards/smk37/fm1_lcd_hw.h
+new file mode 100644
+index 0000000..86e317d
+--- /dev/null
++++ b/boards/smk37/fm1_lcd_hw.h
+@@ -0,0 +1,115 @@
++/* SPDX-License-Identifier: MPL-2.0
++ * Copyright (C) 2026 CHOPPAH SMK-37 port contributors */
++/* SMK-37 LCD wiring (kit docs/01-hardware.md, section 3): ST7789V 240 x 240 on SPI1 group A (IOMAP_CON1 bit 4 = 0):
++ * PB6 CLK, PB7 DO; PC8 CS (active low), PB5 D/C (low = command); no reset pin, no backlight control (always on).
++ * The FM-1's API (fm1_lcd_hw_init, fm1_lcd_baud, fm1_lcd_send_cmd, fm1_lcd_send_data, fm1_lcd_wait,
++ * fm1_lcd_spi_off, fm1_lcd_deselect, fm1_lcd_backlight).
++ *
++ * The 16 RGB pad LEDs (WS2812 class, GRB) hang on SPI1 too, on group B's data pin PC10 (group B's clock, PC9, stays an
++ * analog input and is never driven). Between LCD transfers:
++ *   fm1_padled_send(p, n)   CS high, SPI1 to group B at BAUD 8 (one SPI byte per LED bit), DMA n bytes from RAM
++ *   fm1_lcd_wait()          the frame gone
++ *   fm1_padled_done()       SPI1 back on the LCD pins, at the LCD's baud
++ * Never switch the group while a DMA runs. */
++#pragma once
++#include <stdint.h>
++#include "fm1_cc.h"
++
++#ifndef FM1_LCD_REG
++#define FM1_LCD_REG(addr) (*(volatile uint32_t *)(addr))
++#endif
++#define FM1_LCD_PB_OUT FM1_LCD_REG(0x50040u)
++#define FM1_LCD_PB_DIR FM1_LCD_REG(0x50048u)
++#define FM1_LCD_PC_OUT FM1_LCD_REG(0x50080u)
++#define FM1_LCD_PC_DIR FM1_LCD_REG(0x50088u)
++#define FM1_LCD_IOMAP_CON1 FM1_LCD_REG(0x51020u)
++#define FM1_LCD_SPI_CON FM1_LCD_REG(0x11D00u)
++#define FM1_LCD_SPI_BAUD FM1_LCD_REG(0x11D04u)
++#define FM1_LCD_SPI_BUF FM1_LCD_REG(0x11D08u)
++#define FM1_LCD_SPI_ADR FM1_LCD_REG(0x11D0Cu)
++#define FM1_LCD_SPI_CNT FM1_LCD_REG(0x11D10u)
++#define FM1_LCD_GROUP_B 0x10u          /* IOMAP_CON1 bit 4 */
++#define FM1_LCD_CS (1u << 8)           /* PC8 */
++#define FM1_LCD_DC (1u << 5)           /* PB5 */
++#define FM1_LCD_CLK (1u << 6)          /* PB6 */
++#define FM1_LCD_DO (1u << 7)           /* PB7 */
++#define FM1_PADLED_DO (1u << 10)       /* PC10 */
++#define FM1_PADLED_BAUD 8u             /* ~6.67 MHz: 1.2 us per LED bit */
++#define FM1_LCD_SMK 1                  /* (device/lcd.c: the SMK panel's setup) */
++
++static uint32_t fm1_lcd_timeouts;
++static uint8_t fm1_lcd_cur_baud = 4u;
++
++FM1_INLINE void fm1_lcd_hw_init(void)
++{
++    FM1_LCD_IOMAP_CON1 &= ~FM1_LCD_GROUP_B;
++    FM1_LCD_PC_OUT |= FM1_LCD_CS;
++    FM1_LCD_PC_DIR &= ~FM1_LCD_CS;
++    FM1_LCD_PB_OUT &= ~(FM1_LCD_DC | FM1_LCD_CLK | FM1_LCD_DO);
++    FM1_LCD_PB_DIR &= ~(FM1_LCD_DC | FM1_LCD_CLK | FM1_LCD_DO);
++    FM1_LCD_PC_OUT &= ~FM1_PADLED_DO;  /* the LED line idles low (the latch time is always met) */
++    FM1_LCD_PC_DIR &= ~FM1_PADLED_DO;
++    FM1_LCD_SPI_CON = 0x4021u;
++    FM1_LCD_SPI_BAUD = 4u;
++    fm1_lcd_cur_baud = 4u;
++}
++
++FM1_INLINE void fm1_lcd_backlight(uint32_t on) { (void)on; }   /* always on; PA2 is a matrix row here */
++
++FM1_INLINE void fm1_lcd_baud(uint32_t b)
++{
++    FM1_LCD_SPI_BAUD = b;
++    fm1_lcd_cur_baud = (uint8_t)b;
++}
++
++static int fm1_lcd_wait(void)
++{
++    uint32_t n;
++    int rc = 0;
++    for (n = 0; n < 4000000u && !(FM1_LCD_SPI_CON & 0x8000u); n++)
++        ;
++    if (n == 4000000u) {
++        fm1_lcd_timeouts++;
++        rc = -1;
++    }
++    FM1_LCD_SPI_CON |= 0x4000u;
++    return rc;
++}
++
++FM1_INLINE void fm1_lcd_spi_off(void) { FM1_LCD_SPI_CON &= ~1u; }
++
++FM1_INLINE void fm1_lcd_deselect(void) { FM1_LCD_PC_OUT |= FM1_LCD_CS; }
++
++FM1_INLINE void fm1_lcd_send_cmd(uint8_t c)
++{
++    FM1_LCD_PB_OUT &= ~FM1_LCD_DC;
++    FM1_LCD_PC_OUT &= ~FM1_LCD_CS;
++    FM1_LCD_SPI_CON |= 0x4000u;
++    FM1_LCD_SPI_BUF = c;
++}
++
++FM1_INLINE void fm1_lcd_send_data(const void *p, uint32_t n)
++{
++    FM1_LCD_PB_OUT |= FM1_LCD_DC;
++    FM1_LCD_PC_OUT &= ~FM1_LCD_CS;
++    FM1_LCD_SPI_CON |= 0x4000u;
++    FM1_LCD_SPI_ADR = (uint32_t)(uintptr_t)p;
++    FM1_LCD_SPI_CNT = n;
++}
++
++FM1_INLINE void fm1_padled_send(const void *p, uint32_t n)
++{
++    FM1_LCD_PC_OUT |= FM1_LCD_CS;      /* the panel ignores the bus */
++    FM1_LCD_SPI_BAUD = FM1_PADLED_BAUD;
++    FM1_LCD_IOMAP_CON1 |= FM1_LCD_GROUP_B;
++    FM1_LCD_SPI_CON |= 0x4000u;
++    FM1_LCD_SPI_ADR = (uint32_t)(uintptr_t)p;
++    FM1_LCD_SPI_CNT = n;
++}
++
++FM1_INLINE void fm1_padled_done(void)
++{
++    FM1_LCD_IOMAP_CON1 &= ~FM1_LCD_GROUP_B;
++    FM1_LCD_SPI_BAUD = fm1_lcd_cur_baud;
++    FM1_LCD_PC_OUT &= ~FM1_PADLED_DO;
++}
+diff --git a/boards/smk37/fm1_led_anim.h b/boards/smk37/fm1_led_anim.h
+new file mode 100644
+index 0000000..085b0c3
+--- /dev/null
++++ b/boards/smk37/fm1_led_anim.h
+@@ -0,0 +1,4 @@
++/* SPDX-License-Identifier: MPL-2.0
++ * Copyright (C) 2026 CHOPPAH SMK-37 port contributors */
++/* SMK-37: no LEDs under the keys, so no power-on sweep. */
++#pragma once
+diff --git a/boards/smk37/smk_board.h b/boards/smk37/smk_board.h
+new file mode 100644
+index 0000000..893a4fe
+--- /dev/null
++++ b/boards/smk37/smk_board.h
+@@ -0,0 +1,74 @@
++/* SPDX-License-Identifier: MPL-2.0
++ * Copyright (C) 2026 CHOPPAH SMK-37 port contributors */
++/* M-VAVE SMK-37 Pro (and Elite, MKE-P37, Starrykey 37 Play): what differs from the FM-1 at board level, as constants.
++ * Facts from the fm1-to-smk37 kit's hardware map (docs/01-hardware.md, docs/02-update-and-recovery.md).
++ *
++ * Flash map (1 MiB):
++ *   0x00000-0x03FFF  head: SPL, boot config                     PROTECTED: never written
++ *   0x04000-0x9CFFF  app area (PRCT): the update loader writes it, nothing else
++ *   0x9D000-0xBAFFF  the store (the firmware's own objects)      app writes (allow-list)
++ *   0xBB000-0xBFFFF  update staging: the loader + its record      app (staging) and loader (cleanup)
++ *   0xC0000-0xC0FFF  BTIF: Bluetooth pairing (stock)             PROTECTED
++ *   0xC1000-0xC1FFF  USRTRIM: factory key and pad calibration    PROTECTED: read only ("trimdat" at 0xC1224)
++ *   0xC2000-0xF3FFF  USRFLASH and the unlisted gap: not used by this port (never written)
++ *   0xF4000-0xFDFFF  USR: stock resources                        PROTECTED
++ *   0xFE000-0xFEFFF  not used (never written)
++ *   0xFF000-0xFFFFF  key_mac                                     PROTECTED
++ * Everything not in the allow-list is read-only to every code path of this port. */
++#pragma once
++#include <stdint.h>
++
++#define SMK_APP_LO 0x04000u
++#define SMK_APP_HI 0x9D000u              /* the app area's end (PRCT size) */
++#define SMK_APP_SLOT 0x97400u            /* app.bin's slot (XIP length), the stock app's size */
++#define SMK_STORE_LO 0x9D000u
++#define SMK_STORE_HI 0xBB000u
++#define SMK_OTA_LO 0xBB000u              /* staging: the update loader (5 sectors) and its record at 0xBFF00 */
++#define SMK_OTA_HI 0xC0000u
++#define SMK_TRIM 0xC1000u                /* USRTRIM: read only */
++#define SMK_TRIM_LEN 0x22Cu
++
++/* the protected ranges, half-open */
++#define SMK_PROT0_LO 0x00000u
++#define SMK_PROT0_HI 0x04000u
++#define SMK_PROT1_LO 0xC0000u
++#define SMK_PROT1_HI 0xC2000u
++#define SMK_PROT2_LO 0xF4000u
++#define SMK_PROT2_HI 0xFE000u
++#define SMK_PROT3_LO 0xFF000u
++#define SMK_PROT3_HI 0x100000u
++
++/* a write [off, off + n) touches none of them (a second, independent guard beside the allow-list) */
++#define SMK__OVL(off, n, lo, hi) ((uint32_t)(off) < (uint32_t)(hi) && (uint32_t)(off) + (uint32_t)(n) > (uint32_t)(lo))
++#define SMK_FLASH_UNPROTECTED(off, n) ((uint32_t)(n) <= 0x100000u && (uint32_t)(off) <= 0x100000u - (uint32_t)(n) && \
++    !SMK__OVL(off, n, SMK_PROT0_LO, SMK_PROT0_HI) && !SMK__OVL(off, n, SMK_PROT1_LO, SMK_PROT1_HI) && \
++    !SMK__OVL(off, n, SMK_PROT2_LO, SMK_PROT2_HI) && !SMK__OVL(off, n, SMK_PROT3_LO, SMK_PROT3_HI))
++
++/* the allow-list's windows may not touch a protected range (checked at compile time) */
++#define SMK__CLEAR(lo, hi) (!SMK__OVL(lo, (hi) - (lo), SMK_PROT0_LO, SMK_PROT0_HI) && \
++    !SMK__OVL(lo, (hi) - (lo), SMK_PROT1_LO, SMK_PROT1_HI) && !SMK__OVL(lo, (hi) - (lo), SMK_PROT2_LO, SMK_PROT2_HI) && \
++    !SMK__OVL(lo, (hi) - (lo), SMK_PROT3_LO, SMK_PROT3_HI))
++_Static_assert(SMK__CLEAR(SMK_APP_LO, SMK_APP_HI), "SMK app area overlaps a protected range");
++_Static_assert(SMK__CLEAR(SMK_STORE_LO, SMK_STORE_HI), "SMK store overlaps a protected range");
++_Static_assert(SMK__CLEAR(SMK_OTA_LO, SMK_OTA_HI), "SMK update staging overlaps a protected range");
++_Static_assert(SMK_STORE_HI <= SMK_OTA_LO && SMK_APP_HI <= SMK_STORE_LO, "SMK windows overlap");
++_Static_assert(SMK_OTA_HI <= SMK_PROT1_LO, "SMK staging must stay in VM, below BTIF");
++
++/* the write windows, half-open, each also passing the second guard (FL_IN: felucca-bsp's fm1_flash_policy.h):
++ *   the app (fm1-base device/unity.c): the store and the update's staging
++ *   the update loader (bsp/loader/loader.c): the app area and the VM's records (staging, records elsewhere in VM) */
++#define SMK_APP_WRITE_OK(off, n) ((FL_IN(off, n, SMK_STORE_LO, SMK_STORE_HI) || FL_IN(off, n, SMK_OTA_LO, SMK_OTA_HI)) && \
++                                  SMK_FLASH_UNPROTECTED(off, n))
++#define SMK_STORE_WRITE_OK(off, n) (FL_IN(off, n, SMK_STORE_LO, SMK_STORE_HI) && SMK_FLASH_UNPROTECTED(off, n))
++#define SMK_LDR_WRITE_OK(off, n) ((FL_IN(off, n, SMK_APP_LO, SMK_APP_HI) || FL_IN(off, n, SMK_STORE_LO, SMK_OTA_HI)) && \
++                                  SMK_FLASH_UNPROTECTED(off, n))
++
++/* the flash parts: the tested SMK-37 Pro carries JEDEC 0xEB6014; the FM-1's two parts are accepted as well (same
++ * generic SPI NOR commands, 1 MiB) */
++#define SMK_FLASH_JEDEC_OK(id) ((id) == 0xEB6014u || (id) == 0x856014u || (id) == 0xB36014u)
++
++/* the models (one package each, so that each model's stock updater takes its own factory firmware back) */
++#ifndef SMK_MODEL_NAME
++#define SMK_MODEL_NAME "SMK-37 Pro"
++#endif
++#define SMK_OTA_RECORD_NAME "ota-" SMK_MODEL_NAME "_016"   /* the update record's name (stock's: the loader shows it) */
+diff --git a/chip/ota.c b/chip/ota.c
+index f430989..0628f90 100644
+--- a/chip/ota.c
++++ b/chip/ota.c
+@@ -30,7 +30,12 @@
+  *   ota_show(step, code)       progress / result for the screen
+  *   ota_commit(parm)           write RAM record + reset (never returns on hardware)
+  */
++#if BOARD_SMK37
++#include "smk_board.h"
++#define OTA_AREA SMK_OTA_LO                      /* SMK-37: staged loader in VM, below BTIF (0xBB000..0xBFFFF) */
++#else
+ #define OTA_AREA 0x000E0000u                     /* staged loader, 5 x 4 KiB */
++#endif
+ #define OTA_AREA_LEN 0x5000u
+ #define OTA_RES (OTA_AREA + OTA_AREA_LEN - 0x100u)  /* 0xE4F00 = 4K boundary - 256: SPL scan */
+ #ifndef OTA_FRAME_MAX
+@@ -376,6 +381,12 @@ static int ota_stage(void)                       /* steps 1..6; 0 = host said su
+         own = ota_memeq(b + i, (const uint8_t *)"FELUCCA-LOADER-1", 16) && ota_rd32(b + 0x20 + 4) <= 0x14000u;
+     /* 3. a flash image with it: Felucca's writer never writes its head (the app area only); any other may,
+      *    so its boot area must be a bootable one for the FM-1 (no flash.bin: the writer brings its own) */
++#if BOARD_SMK37
++    /* SMK-37: a package whose flash image does not cover the SMK's app area (0x4000..0x9CFFF) is an FM-1's: its app
++     * would drive the SMK's matrix rows as outputs. Refused, whoever wrote it */
++    if (!fl_off || fl_len < SMK_APP_HI)
++        return -15;
++#endif
+     if (fl_off && !own) {
+         ota_show(2, 0);
+         if ((rc = ota_boot_valid(fl_off, fl_len, b)) != 0)
+@@ -447,8 +458,13 @@ static int ota_session(void)
+     ota_wr16(parm + 2, 0x5A0Du);
+     ota_wr16(parm + 4, 0x5A01u);
+     ota_wr16(parm + 6, 0x5441u);
++#if BOARD_SMK37
++    for (i = 0; i < sizeof SMK_OTA_RECORD_NAME - 1u; i++)
++        parm[8 + i] = (uint8_t)SMK_OTA_RECORD_NAME[i];   /* "ota-SMK-37 Pro_016": the stock tools know the loader by it */
++#else
+     for (i = 0; i < 12u; i++)
+         parm[8 + i] = (uint8_t)"ota-FM-1_015"[i];    /* the loader's own USB identity */
++#endif
+     ota_wr32(parm + 72, OTA_AREA);
+     ota_wr16(parm, ota_crc16(parm + 2, 78, 0));
+ #if FELUCCA_OTA_DRYRUN
+diff --git a/loader/ldr_core.c b/loader/ldr_core.c
+index 23f5309..d7c3c9d 100644
+--- a/loader/ldr_core.c
++++ b/loader/ldr_core.c
+@@ -42,12 +42,24 @@
+  *   ldr_res_window(lo, hi) the data area's sectors [lo, hi) open to ldr_erase / ldr_prog while 3b writes them (0, 0:
+  *                          closed again); the platform keeps the rest of the data area shut
+  * plus the ota.c hooks (frames, time, idle). */
++#if BOARD_SMK37
++/* SMK-37 (fm1-to-smk37 kit): the app area ends at 0x9D000; update records live in VM 0x9D000..0xBFFFF (ours at
++ * 0xBFF00, the stock firmware's somewhere in VM): every one there is cleared in place, as the SPL would otherwise
++ * start the loader again; no data window (no resource region on the SMK) */
++#define LDR_APP_LO 0x4000u
++#define LDR_APP_HI 0x9D000u
++#define LDR_REC_LO 0x9D000u
++#define LDR_REC_HI 0xC0000u
++#define LDR_DATA_LO 0u
++#define LDR_DATA_HI 0u
++#else
+ #define LDR_APP_LO 0x4000u
+ #define LDR_APP_HI 0x93000u
+ #define LDR_REC_LO 0x93000u                     /* update records live above the app ... */
+ #define LDR_REC_HI 0xFC000u                     /* ... and below Felucca's globals (Felucca's records: 0xE4F00, */
+ #define LDR_DATA_LO 0x97000u                    /* the stock firmware's: 0xE8F00), never in Felucca's store, whose */
+ #define LDR_DATA_HI 0xE0000u                    /* bytes (user samples) the host writes */
++#endif
+ #define LDR_NSEC ((LDR_APP_HI - LDR_APP_LO) >> 12)
+ #define LDR_FL_MAX 0x100000u                    /* flash.bin: at most the 1 MiB part */
+ #define LDR_RES_TYPE 101u                       /* the package's res.bin (fm1-base tools/fm1pkg_make.py RES_TYPE, as
+diff --git a/loader/ldr_screen.c b/loader/ldr_screen.c
+index aa99fc7..3033138 100644
+--- a/loader/ldr_screen.c
++++ b/loader/ldr_screen.c
+@@ -11,8 +11,12 @@
+  * IPS inversion), polled, at Felucca's SPI1 rate (BAUD 4).
+  * Part of loader.c's single unit; every buffer is in RAM (the SPI DMA reads RAM only). */
+ #ifndef LDR_SCREEN_TEST                             /* (tests/ldr_screen_test.c brings a model of the panel) */
++#if BOARD_SMK37
++#include "fm1_lcd_hw.h"                             /* boards/smk37: the SMK-37's pins */
++#else
+ #include "../boards/fm1/fm1_lcd_hw.h"
+ #endif
++#endif
+ 
+ #define SCR_BG 0xFFBDu                              /* #faf4e8 cream */
+ #define SCR_FG 0x49C5u                              /* #48392f brown */
+diff --git a/loader/loader.c b/loader/loader.c
+index d89b741..6233ab5 100644
+--- a/loader/loader.c
++++ b/loader/loader.c
+@@ -13,7 +13,12 @@
+ #define FELUCCA_OTA 1
+ #define FELUCCA_OTA_DRYRUN 0
+ #define FELUCCA_USB_PID 0x0002
++#if BOARD_SMK37
++#include "smk_board.h"
++#define FELUCCA_ID "ota-" SMK_MODEL_NAME "_900"
++#else
+ #define FELUCCA_ID "ota-FM-1_900"
++#endif
+ #define LDR_FAST_CHUNK 4096u           /* the fast install (ldr_core.c): one sector per read */
+ #define OTA_FRAME_MAX 4200u            /* a decoded 4 KiB response (4111 B) */
+ #define RING_PUBLISH() __asm__ volatile("" ::: "memory")
+@@ -23,8 +28,15 @@
+  * the head, nor Felucca's store [0x97000, 0xE0000) (user data, never a record: ldr_core.c), but for the sectors of an
+  * app's resource region while ldr_core.c writes them (ldr_res_window: in RAM, as the whole loader) */
+ static uint32_t ldr_res_lo, ldr_res_hi;
++#if BOARD_SMK37
++/* SMK-37: the app area and the VM's update records (staging 0xBB000..0xBFFFF; a record elsewhere in VM is only
++ * programmed to 0 in place), never anything else: the head, BTIF, the calibration, USR and key_mac stay untouched
++ * (and the second guard, SMK_FLASH_UNPROTECTED, says so whatever the windows). No resource region on the SMK */
++#define FL_RANGE_OK(off, n) (SMK_LDR_WRITE_OK(off, n) && (ldr_res_hi | ldr_res_lo | 1u))
++#else
+ #define FL_RANGE_OK(off, n) (FL_IN(off, n, 0x4000u, 0x97000u) || FL_IN(off, n, 0xE0000u, 0xFC000u) || \
+                              (ldr_res_hi && FL_IN(off, n, ldr_res_lo, ldr_res_hi)))
++#endif
+ #include "fm1_flash.h"
+ #include "../chip/libc.c"
+ #include "../chip/usb.c"
+-- 
+2.43.0
+

@@ -1,0 +1,83 @@
+# YANKI — a mono synth with a dirty space delay for the M-VAVE SMK-37 Pro
+
+**YANKI** (Turkish for *echo*) is an unofficial, open-source firmware for the **M-VAVE SMK-37 Pro** keyboard. It
+turns the keyboard into a small monophonic synth in the spirit of the pocket analog synths with a delay built in:
+
+- **Oscillators:** saw, square or both, with a second oscillator detuned above the first (from a slow beat to an octave)
+- **Filter:** a 2-pole low-pass in the MS-20 manner (Sallen-Key, zero-delay feedback, tanh in the loop): it screams,
+  and at the top of PEAK it oscillates by itself
+- **LFO:** triangle or square, to the pitch or to the filter; the mod wheel adds to it
+- **Glide** and a **filter envelope** (velocity opens it further)
+- **Space delay:** a dirty line whose time *glides*, so turning it bends the echoes' pitch; the loop darkens as the
+  time grows; at full feedback it keeps singing on its own; FREEZE, THROW, TIME ½ / ×2 on the pads
+- **16 pads = live effects** (velocity = amount, SCALE + pad latches): delay throw, freeze, feedback max, filter
+  throws, peak max, octave shifts, LFO sync, glide max
+- Every sound is synthesized: no samples
+- Identity `SMK-37 Pro_901`: the installer's `--info` tells it from other SMK-37 firmwares
+
+Unofficial; not affiliated with or endorsed by M-VAVE. **Beta, not yet tested on the keyboard itself**: the engine,
+the controls (in a simulator) and the flash safety (on a real unit's flash image) are tested on a computer.
+
+Full control map: [YANKI.md](YANKI.md).
+
+## Before you install
+
+1. **Make a full flash backup first** (section 3 of the
+   [port kit's update and recovery guide](https://github.com/genkigenki/fm1-to-smk37/blob/main/docs/02-update-and-recovery.md)):
+   two 1 MiB dumps with the same SHA-256, kept in two places. `0xC0000–0xC1FFF` (Bluetooth pairing and calibration)
+   is unique to your unit.
+2. **Start from the stock firmware V016** (`SMK-37 Pro_016`). If another custom firmware is installed, go back to
+   V016 first.
+
+## Install
+
+Download `yanki-smk37-0.1.fwsc` from the [releases](../../releases), check its SHA-256, then:
+
+```
+python3 fm1_install.py yanki-smk37-0.1.fwsc
+python3 fm1_install.py --info      # the running identity: SMK-37 Pro_901
+```
+
+(`fm1_install.py` is fm1-base's installer with the SMK-37 layer, in `base/tools/` after `scripts/bootstrap.sh`;
+it needs `pip install mido python-rtmidi`; on the SMK-37 it uses the classic, whole-package install.)
+
+**What it writes:** the app area (`0x04000–0x9CFFF`), the update loader (`0xBB000–0xBFFFF`) and YANKI's settings
+(`0x9D000–0xA2FFF`). **It never writes** `0x0–0x3FFF`, `0xC0000–0xC1FFF` (Bluetooth pairing and calibration),
+`0xF4000–0xFDFFF` or `0xFF000–`: the firmware's flash code and the update loader both refuse those addresses.
+
+**Back to stock:** install M-VAVE's `SMK-37 Pro_016.fwsc` the same way.
+
+## Build
+
+Linux x86-64:
+
+```
+scripts/bootstrap.sh     # fm1-base + felucca-bsp at tested commits with patches/ (the SMK-37 layer), the JieLi toolchain, 3 SDK files
+./build.sh               # app/build/yanki-smk37-0.1.fwsc  (identity SMK-37 Pro_901: YANKI's own)
+./build.sh --host        # the simulator: app/build/host/yanki-smk37_host tests/scenarios/smk37.txt OUTDIR
+tests/run.sh             # the engine's demos (build/wav), the controls, the flash, loader and installer tests
+```
+
+`DUMP=your-backup.bin STOCK="SMK-37 Pro_016.fwsc" FM1=any-fm1-package.fwsc tests/run.sh` runs the loader on your
+own flash image and checks that the stock package is accepted and an FM-1 one refused. Those files are yours and
+never go into the repository.
+
+## Layout
+
+| Path | What |
+|---|---|
+| `app/dsp/yk.c` | the sound engine (plain C, no platform) |
+| `app/app.c` | the controls, the screen, the pad lights |
+| `tests/render.c` | the engine on a computer: demos to WAV |
+| `tests/scenarios/smk37.txt` | the controls in fm1-base's host simulator |
+| `patches/` | the SMK-37 layer on fm1-base and felucca-bsp (`BOARD=smk37`): the same layer as the CHOPPAH SMK-37 Pro port's beta 1 (pad release, pitch wheel), plus firmware.json naming the SMK |
+| `fmhub.json` | the card on The Firmware Hub |
+
+## Credits and licence
+
+YANKI by Anıl Alper Öner. Built on [fm1-base](https://github.com/charlesvestal/fm1-base) by Charles Vestal and
+[felucca-bsp](https://github.com/hugelton/felucca-bsp) by Leo Kuroshita (MPL-2.0). The SMK-37 board layer follows
+the [fm1-to-smk37 port kit](https://github.com/genkigenki/fm1-to-smk37) by genkigenki. The filter after
+V. Zavalishin's *The Art of VA Filter Design*.
+
+Licence: **MPL-2.0** ([LICENSE](LICENSE)). No M-VAVE material is in this repository.

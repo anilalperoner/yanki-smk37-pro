@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: MPL-2.0
+# YANKI's words for a screen reader (fm1-reader): the text on the screen <TAB> what to say.
+# url: https://anilalperoner.github.io/yanki-smk37-pro/words/
+YANKI	yanki
+D.TIME	delay time
+FEEDBK	feedback
+D.LEVEL	delay level
+LFO AMT	LFO amount

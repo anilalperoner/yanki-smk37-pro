@@ -1,0 +1,21 @@
+From e89a9b423cce542f3696885a9bdbecaac4bc21e4 Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?An=C4=B1l=20Alper=20=C3=96ner?= <smk37-port@localhost>
+Date: Tue, 1 Dec 2026 22:45:46 +0300
+Subject: [PATCH 3/7] bsp: SMK pad release
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_017frr3CCfNfZ1BYtC4roL1u
+---
+ bsp | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/bsp b/bsp
+index 558d472..2505f9b 160000
+--- a/bsp
++++ b/bsp
+@@ -1 +1 @@
+-Subproject commit 558d4728684db47e8add7945045c996b059965ef
++Subproject commit 2505f9ba6ef171ec39cc75c6494a15cb9230e7a0
+-- 
+2.43.0
+

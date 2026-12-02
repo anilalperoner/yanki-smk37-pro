@@ -1,0 +1,8 @@
+{
+  "what": "A mono synth with a dirty space delay: saw and square with a detuned second oscillator, a screaming self-oscillating filter, LFO, glide, a filter envelope and echoes that bend as you turn the time. 16 pads are live effects. Every sound is synthesized.",
+  "author": "Anil Alper Oner",
+  "kinds": "synth",
+  "image": "docs/img/screen.png",
+  "color": "#FF6E28",
+  "sounds": "none"
+}

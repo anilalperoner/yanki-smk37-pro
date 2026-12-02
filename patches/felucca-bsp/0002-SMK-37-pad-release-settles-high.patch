@@ -1,0 +1,30 @@
+From 2505f9ba6ef171ec39cc75c6494a15cb9230e7a0 Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?An=C4=B1l=20Alper=20=C3=96ner?= <smk37-port@localhost>
+Date: Tue, 1 Dec 2026 22:45:46 +0300
+Subject: [PATCH 2/2] SMK-37: pad release (settles high)
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_017frr3CCfNfZ1BYtC4roL1u
+---
+ boards/smk37/fm1_input.h | 5 ++++-
+ 1 file changed, 4 insertions(+), 1 deletion(-)
+
+diff --git a/boards/smk37/fm1_input.h b/boards/smk37/fm1_input.h
+index 585f8ee..68e0827 100644
+--- a/boards/smk37/fm1_input.h
++++ b/boards/smk37/fm1_input.h
+@@ -459,7 +459,10 @@ static void smk__pad(uint32_t p, uint32_t raw)
+         uint32_t pr = raw <= 0x200u ? raw >> 4 : (raw - 0x200u) / 4u + 32u;
+         smk_s.pad_press[p] = (uint8_t)(pr > 127u ? 127u : pr);
+     }
+-    if (raw < base + SMK_PAD_OFF) {
++    /* released: near the baseline, or well down from the peak (a pad that settles a little high after a hit
++       still lets go) */
++    if (raw < base + SMK_PAD_OFF || raw < base + SMK_PAD_ON ||
++        (smk_s.pad_peak[p] > base && (raw - base) * 8u < (uint32_t)smk_s.pad_peak[p] - base)) {
+         if (++smk_s.pad_low[p] >= 2u) {
+             smk_s.pad_st[p] = 0;
+             smk_s.pad_press[p] = 0;
+-- 
+2.43.0
+

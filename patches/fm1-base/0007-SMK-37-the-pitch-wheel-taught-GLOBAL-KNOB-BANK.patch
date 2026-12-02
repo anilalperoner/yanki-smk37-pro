@@ -1,0 +1,63 @@
+From 56b1893982425fc31126ddc9490e5e144bd14051 Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?An=C4=B1l=20Alper=20=C3=96ner?= <smk37-port@localhost>
+Date: Tue, 1 Dec 2026 23:40:58 +0300
+Subject: [PATCH 7/7] SMK-37: the pitch wheel taught (GLOBAL + KNOB BANK)
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_017frr3CCfNfZ1BYtC4roL1u
+---
+ device/plat_fm1.c | 10 ++++++++++
+ host/plat_host.c  |  2 ++
+ include/plat.h    |  2 ++
+ 3 files changed, 14 insertions(+)
+
+diff --git a/device/plat_fm1.c b/device/plat_fm1.c
+index 25464da..a107808 100644
+--- a/device/plat_fm1.c
++++ b/device/plat_fm1.c
+@@ -313,6 +313,16 @@ static struct {
+     int32_t mlo, mhi;                               /* mod: the ends seen */
+     uint8_t init;
+ } whl;
++int32_t plat_smk_wheel_raw(void) { return smk_s.wheel[0]; }
++void plat_smk_wheel_cal(int32_t lo, int32_t c, int32_t hi)    /* taught in GLOBAL: the rest and the ends */
++{
++    if (lo <= 0 || hi <= 0 || c <= lo + 20 || c >= hi - 20)
++        return;
++    whl.c = c;
++    whl.lo = lo;
++    whl.hi = hi;
++    whl.init = 1;
++}
+ int32_t plat_smk_bend(void)
+ {
+     int32_t r = smk_s.wheel[0], d;
+diff --git a/host/plat_host.c b/host/plat_host.c
+index 994267e..023c3d1 100644
+--- a/host/plat_host.c
++++ b/host/plat_host.c
+@@ -338,6 +338,8 @@ uint32_t plat_smk_pad_edges(void)
+ int plat_smk_pad_vel(int pad) { return pad >= 0 && pad < PLAT_SMK_NPADS && hsmk_pvel[pad] ? hsmk_pvel[pad] : 100; }
+ int plat_smk_pad_pressure(int pad) { return pad >= 0 && pad < PLAT_SMK_NPADS && (hsmk_pads >> pad & 1u) ? 64 : 0; }
+ int plat_smk_fader(int f) { return f >= 0 && f < 4 ? hsmk_fad[f] : -1; }
++int32_t plat_smk_wheel_raw(void) { return 535; }
++void plat_smk_wheel_cal(int32_t lo, int32_t c, int32_t hi) { (void)lo; (void)c; (void)hi; }
+ int32_t plat_smk_bend(void) { return hsmk_bend_v; }
+ int plat_smk_mod(void) { return hsmk_mod_v; }
+ int32_t plat_smk_enc(int k)
+diff --git a/include/plat.h b/include/plat.h
+index 52d89c8..53be0cb 100644
+--- a/include/plat.h
++++ b/include/plat.h
+@@ -118,6 +118,8 @@ int plat_smk_pad_pressure(int pad);              /* while held: 0..127 */
+ int plat_smk_fader(int f);                       /* fader 0..3 (left to right): 0..127, -1 not read yet */
+ int32_t plat_smk_bend(void);                     /* the pitch wheel: -8192..8191, 0 at rest (calibrates itself) */
+ int plat_smk_mod(void);                          /* the mod wheel: 0..127 */
++int32_t plat_smk_wheel_raw(void);                /* the pitch wheel's reading (calibration) */
++void plat_smk_wheel_cal(int32_t lo, int32_t c, int32_t hi);   /* its rest and ends, as taught (0: unknown) */
+ int32_t plat_smk_enc(int k);                     /* knob K1..K8 as 0..7: detents since the last call, + = clockwise.
+                                                   * K2..K8 are the ones plat_enc reads too: whichever reads first gets
+                                                   * the turn */
+-- 
+2.43.0
+
