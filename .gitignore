@@ -3,3 +3,4 @@ base/
 app/build/
 *.fwsc
 *.bin
+app/web/
