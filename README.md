@@ -26,7 +26,7 @@ turns the keyboard into a small monophonic synth in the spirit of the pocket ana
 - Every sound is synthesized: no samples
 - Identity `SMK-37 Pro_9XY` from the version X.Y (0.5: `SMK-37 Pro_905`): the installer's `--info` tells it apart
 
-Unofficial; not affiliated with or endorsed by M-VAVE. **Beta**: 0.1 runs on one SMK-37 Pro; 0.2 too; 0.4 runs on one too; 0.5 (a stronger delay feedback) are tested on a computer: the engine,
+Unofficial; not affiliated with or endorsed by M-VAVE. **Beta**: 0.1 runs on one SMK-37 Pro; 0.2 and 0.4 too; 0.5 (a stronger delay feedback) is tested on a computer: the engine,
 the controls (in a simulator) and the flash safety (on a real unit's flash image).
 
 Full control map: [YANKI.md](YANKI.md). Planned: USB MIDI clock.
