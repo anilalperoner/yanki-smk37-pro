@@ -1,0 +1,70 @@
+# Builds YANKI from source and runs its tests on every push. Run by hand with a release's tag to check that the
+# release's .fwsc is this source's, byte for byte (the build is reproducible).
+name: build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "A release to check against its source (e.g. v0.6-beta); empty: just build"
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+
+      - name: Toolchain and SDK files (cached)
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.jieli
+            ~/fw-AC79_AIoT_SDK
+          key: jieli-ac79-v1
+
+      - name: Bootstrap
+        run: sh scripts/bootstrap.sh
+
+      - name: Version
+        run: |
+          T="${{ inputs.tag }}"
+          if [ -n "$T" ]; then V="${T#v}"; V="${V%-beta}"; else V="$(sed -n 's/^VERSION="\${VERSION:-\([0-9.]*\)}"/\1/p' build.sh)"; fi
+          echo "VERSION=$V" >> "$GITHUB_ENV"
+          echo "version $V"
+
+      - name: Tests
+        if: ${{ !inputs.tag }}
+        run: sh tests/run.sh
+
+      - name: Build
+        run: ./build.sh
+
+      - name: SHA-256
+        run: sha256sum app/build/yanki-smk37-$VERSION.fwsc | tee SHA256.txt
+
+      - name: The release's .fwsc is this source's
+        if: ${{ inputs.tag }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download "${{ inputs.tag }}" -R "${{ github.repository }}" -p SHA256.txt -O release-SHA256.txt
+          want="$(grep "yanki-smk37-$VERSION.fwsc" release-SHA256.txt | cut -d' ' -f1)"
+          got="$(cut -d' ' -f1 SHA256.txt)"
+          echo "release: $want"; echo "built:   $got"
+          [ -n "$want" ] && [ "$want" = "$got" ] && echo "same, byte for byte" || { echo "DIFFERENT"; exit 1; }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: yanki-smk37-${{ env.VERSION }}
+          path: |
+            app/build/yanki-smk37-${{ env.VERSION }}.fwsc
+            SHA256.txt
