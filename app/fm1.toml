@@ -5,6 +5,7 @@ usb_manufacturer = "YANKI"            # the name the computer shows (and firmwar
 usb_product = "YANKI SMK-37"
 o2 = ["dsp/yk.c", "dsp/fx.c"]   # the voice and the effects at -O2
 ble = false                    # first version: no Bluetooth MIDI (more RAM for the delay)
+midi_stamp = true             # MIDI in stamped where it lands: an outside clock followed closely
 words = "words.tsv"
 tagline = "a mono synth with a dirty space delay for the SMK-37 Pro"
 repo = "https://github.com/anilalperoner/yanki-smk37-pro"

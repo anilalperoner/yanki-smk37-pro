@@ -43,7 +43,23 @@ The ARP light blinks on the beat; the header shows the BPM and the grid. With a 
   MIMIC's answer) wait for the grid's next step
 
 Bank B follows the BPM always; its steps are the grid's, or 1/16 when the grid is OFF. The BPM and the grid start at
-120 and OFF.
+120 and 1/16, and are kept (a few seconds after the last change).
+
+**An outside clock** (MIDI clock over USB or the TRS jack: a DAW, a drum machine) leads while it runs: its BPM, "E"
+before the BPM in the header, the beat from its Start. Half a second without it, YANKI's own BPM again.
+
+## Key (ARP)
+
+| Control | Does |
+|---|---|
+| ARP held + K6 | the key's root: C … B |
+| ARP held + K5 | its scale: MINOR, MAJOR, DORIAN, PHRYGIAN, HARM MINOR, PENTA MINOR, PENTA MAJOR, BLUES, CHROMATIC |
+| ARP held + K4 | right: the keys locked to the scale (a wrong key plays the nearest right note; "*" on the screen); left: free |
+
+The pitched effects keep to the key: the hum and the EMI on its root, the whine on its notes, the resonator on the root,
+the fifth and the octave, an underrun's buzz on the root, MARKOV's and MIMIC's notes in the scale; a brownout sags a
+fifth, SHEPARD climbs in fourths, fifths and octaves. The header shows the key under the BPM. It starts on C MINOR,
+the keys free, and is kept.
 
 ### Bank C (synth): knobs K1–K8
 
@@ -94,8 +110,8 @@ colour; dim off, bright on.
 
 | Slot | Effect | Knob | Lower pad (edge) | On the grid |
 |---|---|---|---|---|
-| 1 | GROUND HUM: 50 Hz mains ripple and buzz | level | loud hum, driven | — |
-| 2 | COIL WHINE: a thin tone that climbs with the load | load | screaming coils | — |
+| 1 | GROUND HUM: mains ripple and buzz, on the key's root | level | loud hum, driven | — |
+| 2 | COIL WHINE: a thin tone that climbs with the load, from note to note of the key | load | screaming coils | — |
 | 3 | BROWNOUT: the voltage sags: level, brightness and pitch drop, recover | how often | blackout | a sag begins |
 | 4 | CLOCK DRIFT: the sample clock wanders | how far | two clocks fight | a jump |
 | 5 | VOCODER GHOST: three vowel formants wander: a machine trying to speak | babble | fast babble | a new vowel |
@@ -111,10 +127,10 @@ colour; dim off, bright on.
 | 2 | BUFFER UNDERRUN: on a step it sticks: the last step again, half as long each time (a roll), to a buzz | how often | stuck |
 | 3 | FAN SHEAR: fan blades chop it, turning with the beat (1/2 … 12 a beat) | blades a beat | the fan to a buzz |
 | 4 | PACKET LOSS: packets of a step (or half): dropped, or the last one sent again | loss | the link collapses |
-| 5 | DOPPLER PASS: it passes by every 4, 2, 1 or 1/2 bars | how often | it circles |
+| 5 | DOPPLER PASS: it passes by every 4, 2, 1 or 1/2 bars (louder and brighter, in tune) | how often | it circles, its pitch bending |
 | 6 | MARKOV ECHO: a second voice answers each note, on the steps, with what came after it in your playing | echoes | endless, every step |
 | 7 | EMI BLEED: a phone's "dit-didit" bursts on the steps; a note wakes them | how often | constant |
-| 8 | SHEPARD: echoes an eighth apart, each higher (right of the middle) or lower (left), forever | climb | steeper |
+| 8 | SHEPARD: echoes an eighth apart, each a fourth, fifth or octave higher (right of the middle) or lower (left) | interval | octaves |
 
 (Any effect can go in any slot: the top pad held while its knob turns. An effect keeps its kind wherever it is.)
 
@@ -162,11 +178,6 @@ waveform in a box on the right. The footer: the master level, the pan, the fader
 the audio's real load (CPU %; at 90 % or more it is drawn inverted and the log says so: nothing turns itself off). The log tells notes, effects, faults, and now and then a line
 that should not be there; left alone for 8 s the log takes the left half of the screen and the waveform the right. With effects on the
 screen frays a little too. At power-on the rack boots: its lines, then the logo with its echoes.
-
-## Planned
-
-- **USB MIDI clock:** follow a clock from the computer (the BPM from it, "EXT" on the screen, back to YANKI's own
-  when it stops), and maybe send one.
 
 ## Not in this version
 

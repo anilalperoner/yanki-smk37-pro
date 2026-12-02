@@ -20,13 +20,19 @@
 #include "dsp/yk.h"
 #include "dsp/fx.h"
 
-#define SET_MAGIC 0x594B4933u            /* "YKI3": the settings record (0.4: the slots ordered anew) */
+#define SET_MAGIC 0x594B4933u            /* "YKI3": the settings record (0.4: the slots ordered anew; 0.6: the tempo and
+                                          * the key after them, an older record still read) */
 typedef struct {
     uint32_t magic;
     int16_t pw_lo, pw_c, pw_hi;          /* the pitch wheel as taught (SCALE + KNOB BANK x3); 0: not taught */
     int16_t rsv;
     uint8_t slot_fx[FX_SLOTS];           /* which effect each slot holds */
+    /* 0.6 */
+    uint16_t bpm10;                      /* the BPM x 10 */
+    uint8_t grid, key, scale, lock;      /* the grid, the key's root (0 = C), its scale, the keys locked to it */
+    uint8_t rsv2[2];
 } settings_t;
+#define SET_SIZE_04 28u                  /* (0.4's record: up to slot_fx) */
 static settings_t set;
 
 /* ------------------------------------------------------------------ the values --- */
@@ -43,13 +49,13 @@ static const uint8_t SLOT_DEFAULT[FX_SLOTS] = {FX_HUM, FX_WHINE, FX_BROWNOUT, FX
                                                FX_MIMIC, FX_GLITCH, FX_UNDERRUN, FX_FAN, FX_PACKET, FX_DOPPLER,
                                                FX_MARKOV, FX_EMI, FX_SHEPARD};
 
-/* the tempo: ARP held, K8 the BPM, K7 the grid; ARP tapped, tap tempo. With a grid the delay time and the LFO's rate
+/* the tempo: ARP held, K8 the BPM, K7 the grid (K6 K5 K4: the key, below); ARP tapped, tap tempo. With a grid the delay time and the LFO's rate
  * go in divisions of the beat, bank A's sudden things wait for its steps; bank B is on the BPM always */
 enum { GRID_OFF, NGRID = 7 };
 static const char *const GRID_NAME[NGRID] = {"OFF", "1/4", "1/8", "1/16", "1/32", "1/8T", "1/16T"};
 static const float GRID_BEATS[NGRID] = {0.0f, 1.0f, 0.5f, 0.25f, 0.125f, 1.0f / 3.0f, 1.0f / 6.0f};
 static float bpm = 120.0f;
-static uint8_t grid;
+static uint8_t grid = 3;                 /* (1/16 at the start) */
 #define NDLY 12
 static const char *const DLY_NAME[NDLY] = {"1/32", "1/16T", "1/16", "1/8T", "1/16.", "1/8", "1/4T", "1/8.", "1/4",
                                            "1/2T", "1/4.", "1/2"};
@@ -58,6 +64,34 @@ static const float DLY_BEATS[NDLY] = {0.125f, 1.0f / 6.0f, 0.25f, 1.0f / 3.0f, 0
 #define NLFO 8
 static const char *const LFO_NAME[NLFO] = {"4BAR", "2BAR", "1BAR", "1/2", "1/4", "1/8", "1/16", "1/32"};
 static const float LFO_BEATS[NLFO] = {16.0f, 8.0f, 4.0f, 2.0f, 1.0f, 0.5f, 0.25f, 0.125f};
+
+/* the key: ARP held, K6 its root, K5 its scale, K4 the keys locked to it. The pitched effects keep to it always */
+#define NSCALE 9
+static const char *const SCALE_NAME[NSCALE] = {"MINOR", "MAJOR", "DORIAN", "PHRYGIAN", "HARM MINOR", "PENTA MINOR",
+                                               "PENTA MAJOR", "BLUES", "CHROMATIC"};
+static const char *const SCALE_SHORT[NSCALE] = {"MIN", "MAJ", "DOR", "PHR", "HMI", "PMI", "PMA", "BLU", "CHR"};
+static const uint8_t SCALE_STEPS[NSCALE][8] = {   /* semitones above the root; 12 ends */
+    {0, 2, 3, 5, 7, 8, 10, 12}, {0, 2, 4, 5, 7, 9, 11, 12}, {0, 2, 3, 5, 7, 9, 10, 12}, {0, 1, 3, 5, 7, 8, 10, 12},
+    {0, 2, 3, 5, 7, 8, 11, 12}, {0, 3, 5, 7, 10, 12, 12, 12}, {0, 2, 4, 7, 9, 12, 12, 12}, {0, 3, 5, 6, 7, 10, 12, 12},
+    {0, 12, 12, 12, 12, 12, 12, 12}};
+static const char *const KEY_NAME[12] = {"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"};
+static uint8_t key_root, scale_i, key_lock;
+static uint16_t scale_mask(int sc)
+{
+    uint16_t m = 0;
+    int i;
+    if (sc == NSCALE - 1)
+        return 4095u;                    /* (chromatic: all twelve) */
+    for (i = 0; i < 8 && SCALE_STEPS[sc][i] < 12u; i++)
+        m = (uint16_t)(m | 1u << SCALE_STEPS[sc][i]);
+    return m;
+}
+
+/* an outside clock (USB MIDI, the TRS jack): its BPM while it runs ("EXT"), YANKI's own when it stops */
+static volatile uint8_t clk_ext;
+static volatile float clk_bpm = 120.0f;
+static float tempo_now(void) { return clk_ext ? clk_bpm : bpm; }
+static uint32_t save_due;                /* (the tempo and the key: saved a while after the last change) */
 
 static uint8_t bank = BANK_SYNTH;
 
@@ -167,7 +201,8 @@ static volatile yk_params_t prm;         /* the UI's, read once a block */
 static volatile float fxp_amt[FX_SLOTS], fxp_ext[FX_SLOTS], fxp_mix = 1.0f, pan_l = 1.0f, pan_r = 1.0f;
 static volatile uint16_t fxp_on;
 static volatile float fxp_bpm = 120.0f, fxp_grid;
-static volatile uint8_t fxp_slot[FX_SLOTS], fxp_dirty = 1;
+static volatile uint8_t fxp_slot[FX_SLOTS], fxp_dirty = 1, fxp_key, fxp_lock;
+static volatile uint16_t fxp_mask = 4095u;
 static float gain_now;
 
 /* the scope: the output, every 2nd sample, for the screen */
@@ -176,13 +211,63 @@ static int8_t scope[SCOPE_N];
 static volatile uint32_t scope_w;
 static volatile float out_peak;
 
-static void midi_in(void)                /* audio interrupt: notes from USB play the voice too */
+/* the clock: 24 a beat; its BPM from the time between them (their landing stamps), smoothed, and the effects' beat
+ * kept on its beat (from 0 at a Start). Half a second without one: YANKI's own tempo again */
+static uint32_t clk_t, clk_n, clk_beats;
+static float clk_us;
+static volatile int played = -1;        /* the last note the voice was given (the keys locked: the scale's) */
+#ifdef PLAT_HOST
+static uint64_t host_samples;            /* (the simulator runs faster than the clock on the wall: its own time) */
+static uint32_t clk_now(void) { return (uint32_t)(host_samples * 24000000ull / 44100ull); }
+static uint32_t clk_stamp(void) { return clk_now(); }
+#else
+static uint32_t clk_now(void) { return plat_ticks24(); }
+static uint32_t clk_stamp(void) { return plat_midi_in_t24(); }
+#endif
+static void clock_in(uint32_t s)
+{
+    uint32_t t = clk_stamp();
+    if (s == 0xFAu) {                    /* Start: the first beat is now */
+        clk_n = 0u;
+        fx_beat_sync(1);
+        return;
+    }
+    if (s != 0xF8u)
+        return;
+    if (clk_beats && t - clk_t < 500000u * PLAT_TICKS_PER_US) {
+        float us = (float)(t - clk_t) * (1.0f / (float)PLAT_TICKS_PER_US);
+        clk_us = clk_us > 0.0f ? clk_us + (us - clk_us) * 0.04f : us;
+        if (clk_beats > 24u) {           /* (a beat's worth first, then it leads) */
+            float b = 60000000.0f / (24.0f * clk_us);
+            if (fm_fabsf(b - clk_bpm) > 0.15f || !clk_ext)   /* (a little jitter does not move the delay) */
+                clk_bpm = fm_clampf(fm_floorf(b * 10.0f + 0.5f) * 0.1f, 20.0f, 300.0f);
+            clk_ext = 1u;
+        }
+    } else {
+        clk_us = 0.0f;
+    }
+    clk_t = t;
+    clk_beats++;
+    if (++clk_n >= 24u) {
+        clk_n = 0u;
+        if (clk_ext)
+            fx_beat_sync(0);
+    }
+}
+
+static void midi_in(void)                /* audio interrupt: notes from USB play the voice too; a clock leads */
 {
     uint32_t pkt;
     int port;
+    if (clk_beats && clk_now() - clk_t > 500000u * PLAT_TICKS_PER_US) {
+        clk_ext = 0u;                    /* the clock stopped */
+        clk_beats = 0u;
+    }
     while (plat_midi_in(&pkt, &port)) {
         uint32_t s = (pkt >> 8) & 0xFFu, d1 = (pkt >> 16) & 0x7Fu, d2 = pkt >> 24;
-        if ((s & 0xF0u) == 0x90u && d2)
+        if (s >= 0xF8u)
+            clock_in(s);
+        else if ((s & 0xF0u) == 0x90u && d2)
             ev_push((int)d1, (int)d2, 1);
         else if ((s & 0xF0u) == 0x80u || (s & 0xF0u) == 0x90u)
             ev_push((int)d1, 0, 0);
@@ -202,12 +287,15 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
         yk_panic();
         fx_panic();
     }
+    fx_key(fxp_key, fxp_mask);
     while (ev_r != ev_w) {
         uint32_t e = evq[ev_r & (EVQ - 1u)];
         ev_r++;
         if (e >> 16 & 1u) {
-            yk_note_on((int)(e & 0x7Fu), (int)(e >> 8 & 0x7Fu));
-            fx_note((int)(e & 0x7Fu), (int)(e >> 8 & 0x7Fu));
+            int nt = fxp_lock ? fx_snap((int)(e & 0x7Fu)) : (int)(e & 0x7Fu);   /* (the keys locked: the scale's) */
+            yk_note_on(nt, (int)(e >> 8 & 0x7Fu));
+            played = nt;
+            fx_note(nt, (int)(e >> 8 & 0x7Fu));
         } else {
             yk_note_off();
         }
@@ -222,6 +310,9 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
     for (s = 0; s < FX_SLOTS; s++)
         fx_set(s, fxp_on >> s & 1u, fxp_amt[s], fxp_ext[s]);
     fx_tempo(fxp_bpm, fxp_grid);
+#ifdef PLAT_HOST
+    host_samples += n;
+#endif
     while (done < n) {
         uint32_t m = n - done > APP_BLOCK ? APP_BLOCK : n - done;
         yk_render(rbuf, m);
@@ -315,12 +406,15 @@ static void params_apply(void)
     if (on >> PD_GLIDEMAX & 1u)
         p.glide = fm_maxf(p.glide, 0.6f);
     if (grid != GRID_OFF) {             /* the tempo: the delay and the LFO in divisions of the beat */
-        float spb = 44100.0f * 60.0f / bpm;
+        float spb = 44100.0f * 60.0f / tempo_now();
         p.dly_samples = fm_minf(DLY_BEATS[dly_div()] * spb, 60000.0f);
-        p.lfo_hz = bpm * (1.0f / 60.0f) / LFO_BEATS[lfo_div()];
+        p.lfo_hz = tempo_now() * (1.0f / 60.0f) / LFO_BEATS[lfo_div()];
     }
     memcpy((void *)&prm, &p, sizeof p);
-    fxp_bpm = bpm;
+    fxp_bpm = tempo_now();
+    fxp_key = key_root;
+    fxp_mask = scale_mask(scale_i);
+    fxp_lock = key_lock;
     fxp_grid = GRID_BEATS[grid];
     for (s = 0; s < FX_SLOTS; s++) {
         fxp_amt[s] = slot_amt[s];
@@ -345,12 +439,24 @@ static void slots_to_engine(void)
 void app_init(void)
 {
     int s;
-    if (plat_store_load(OBJ_SETTINGS, &set, sizeof set) != (int)sizeof set || set.magic != SET_MAGIC) {
+    int got = plat_store_load(OBJ_SETTINGS, &set, sizeof set);
+    if (set.magic != SET_MAGIC || (got != (int)sizeof set && got != (int)SET_SIZE_04)) {
         memset(&set, 0, sizeof set);
         set.magic = SET_MAGIC;
         for (s = 0; s < FX_SLOTS; s++)
             set.slot_fx[s] = SLOT_DEFAULT[s];
+        got = (int)SET_SIZE_04;
     }
+    if (got == (int)SET_SIZE_04) {       /* (0.4's or 0.5's record, or none: the tempo and the key as at the start) */
+        set.bpm10 = 1200u;
+        set.grid = 3u;
+        set.key = set.scale = set.lock = 0u;
+    }
+    bpm = fm_clampf((float)set.bpm10 * 0.1f, 40.0f, 240.0f);
+    grid = (uint8_t)(set.grid < NGRID ? set.grid : 3u);
+    key_root = (uint8_t)(set.key % 12u);
+    scale_i = (uint8_t)(set.scale < NSCALE ? set.scale : 0u);
+    key_lock = (uint8_t)(set.lock != 0u);
     plat_smk_wheel_cal(set.pw_lo, set.pw_c, set.pw_hi);   /* (0: not taught, the wheel calibrates itself) */
     yk_init(dly_buf);
     fx_init(fx_pool);
@@ -601,7 +707,7 @@ static void knobs(uint32_t now)
         if (!d)
             continue;
         touched();
-        if (ui.arp_held && (k == 7 || k == 6)) {   /* ARP held: K8 the BPM, K7 the grid */
+        if (ui.arp_held && k >= 3) {     /* ARP held: K8 the BPM, K7 the grid, K6 the key, K5 its scale, K4 the lock */
             char t[16];
             ui.arp_used = 1u;
             if (k == 7) {
@@ -611,11 +717,24 @@ static void knobs(uint32_t now)
                     bpm = fm_floorf(bpm + 0.5f);
                 tenths_text((int32_t)(bpm * 10.0f + 0.5f), t);
                 app_say("BPM", t);
-            } else {
+            } else if (k == 6) {
                 grid = (uint8_t)clamp((int)grid + (d > 0 ? 1 : -1), 0, NGRID - 1);
                 app_say("GRID", GRID_NAME[grid]);
                 log_put("grid ", GRID_NAME[grid], grid ? " locked" : " released");
+            } else if (k == 5) {
+                key_root = (uint8_t)((key_root + (d > 0 ? 1 : 11)) % 12u);
+                app_say("KEY", KEY_NAME[key_root]);
+                log_put("key ", KEY_NAME[key_root], "");
+            } else if (k == 4) {
+                scale_i = (uint8_t)clamp((int)scale_i + (d > 0 ? 1 : -1), 0, NSCALE - 1);
+                app_say("SCALE", SCALE_NAME[scale_i]);
+                log_put("scale ", SCALE_NAME[scale_i], "");
+            } else {
+                key_lock = (uint8_t)(d > 0);
+                app_say("KEYS", key_lock ? "LOCKED TO THE SCALE" : "FREE");
+                log_put("keys ", key_lock ? "locked" : "free", "");
             }
+            save_due = now + 2500u;
             knob_t_last[k] = now;
             ui.redraw = 1;
             continue;
@@ -850,6 +969,7 @@ static void buttons(void)
                 bpm = fm_floorf(bpm * 10.0f + 0.5f) * 0.1f;
                 tenths_text((int32_t)(bpm * 10.0f + 0.5f), tb);
                 app_say("TAP BPM", tb);
+                save_due = now + 2500u;
             } else {
                 app_say("TAP", "AGAIN");
             }
@@ -1161,14 +1281,28 @@ static void header(uint32_t now)
     cv_text(x + 6, 5, &FONT_XS, BANK_NAME[bank], C_GLASS);
     {   /* the tempo: BPM and grid (the beat lights its dot) */
         float b = fx_beat();
-        tenths_text((int32_t)(bpm * 10.0f + 0.5f), t);
-        if (text_len(t) > 2u && t[text_len(t) - 1u] == '0' && t[text_len(t) - 2u] == '.')
-            t[text_len(t) - 2u] = 0;     /* (whole BPM: no .0) */
+        t[0] = 0;
+        if (clk_ext)
+            text_cat(t, "E");            /* (an outside clock leads) */
+        {
+            char n[12];
+            tenths_text((int32_t)(tempo_now() * 10.0f + 0.5f), n);
+            if (text_len(n) > 2u && n[text_len(n) - 1u] == '0' && n[text_len(n) - 2u] == '.')
+                n[text_len(n) - 2u] = 0; /* (whole BPM: no .0) */
+            text_cat(t, n);
+        }
         text_cat(t, " ");
         text_cat(t, GRID_NAME[grid]);
-        cv_text(126, 5, &FONT_XS, t, C_GLASS);
+        cv_text(122, 1, &FONT_XS, t, C_GLASS);
         if (b - fm_floorf(b) < 0.15f)
-            cv_rect(118, 9, 4, 4, C_GLASS);
+            cv_rect(115, 5, 4, 4, C_GLASS);
+        t[0] = 0;                        /* the key, under it */
+        text_cat(t, KEY_NAME[key_root]);
+        text_cat(t, " ");
+        text_cat(t, SCALE_SHORT[scale_i]);
+        if (key_lock)
+            text_cat(t, "*");
+        cv_text(122, 11, &FONT_XS, t, C_GLASS);
     }
     if (note_now >= 0) {
         note_name(note_now, t);
@@ -1395,7 +1529,7 @@ void app_ui_init(void)
     ui.last_touch = ui.boot_ms;
     ui.booted = 0u;
     ui.redraw = 1;
-    log_put("yanki 0.5 up", "", "");
+    log_put("yanki 0.6 up", "", "");
 }
 
 void app_frame(void)
@@ -1420,6 +1554,24 @@ void app_frame(void)
         if (plat_cpu_pct() >= 90u && now - last_cpu_log > 4000u) {
             last_cpu_log = now;
             log_num("cpu ", (int32_t)plat_cpu_pct(), "% overload");
+        }
+    }
+    if (save_due && (int32_t)(now - save_due) >= 0) {   /* the tempo and the key, kept */
+        save_due = 0u;
+        set.bpm10 = (uint16_t)(bpm * 10.0f + 0.5f);
+        set.grid = grid;
+        set.key = key_root;
+        set.scale = scale_i;
+        set.lock = key_lock;
+        settings_save();
+    }
+    {   /* the outside clock came or went: said */
+        static uint8_t was_ext;
+        if (clk_ext != was_ext) {
+            was_ext = clk_ext;
+            log_put(was_ext ? "clock ext locked" : "clock ext lost", "", "");
+            app_say("CLOCK", was_ext ? "EXTERNAL" : "OWN");
+            ui.redraw = 1;
         }
     }
     ev = fx_events();                    /* the faults the effects made, into the log */
@@ -1493,6 +1645,20 @@ int app_expect(const char *what, int *got)
         *got = (int)(bpm * 10.0f + 0.5f);
     else if (!strcmp(what, "grid"))
         *got = grid;
+    else if (!strcmp(what, "key"))
+        *got = key_root;
+    else if (!strcmp(what, "scale"))
+        *got = scale_i;
+    else if (!strcmp(what, "lock"))
+        *got = key_lock;
+    else if (!strcmp(what, "ext"))
+        *got = clk_ext;
+    else if (!strcmp(what, "played"))
+        *got = played;
+    else if (!strcmp(what, "tempo"))         /* the BPM it plays at, whole */
+        *got = (int)(tempo_now() + 0.5f);
+    else if (!strcmp(what, "saved_bpm"))     /* x10, as kept */
+        *got = set.bpm10;
     else if (!strcmp(what, "logs"))
         *got = (int)log_count;
     else

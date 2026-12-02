@@ -4,7 +4,7 @@
  * free ones run in their own time, and what happens to them suddenly waits for the grid's next step (fx_tempo: when
  * there is a grid); tempo ones are locked to the BPM, their steps the grid's (or 1/16 without one).
  * Free:
- *   GROUND HUM     50 Hz mains and its harmonics ripple the signal and buzz under it (louder as it plays)
+ *   GROUND HUM     the mains (on the key's root, 39..78 Hz) and its harmonics ripple the signal and buzz under it
  *   COIL WHINE     a thin high tone that climbs with the load (the signal's level), as a GPU's coils sing
  *   BROWNOUT       the voltage sags now and then: the level, the brightness and the speed (pitch) drop, recover
  *   CLOCK DRIFT    the sample clock wanders: a slow random walk of the speed, sometimes a jump
@@ -17,10 +17,11 @@
  *   BUF UNDERRUN   on a step it sticks: the last step repeats, half as long each time (a roll), to a buzz
  *   FAN SHEAR      the sound chopped by fan blades turning with the beat (1/2 .. 12 a beat)
  *   PACKET LOSS    packets of a step (or half): some dropped, some sent twice
- *   DOPPLER PASS   the sound passes by every 4, 2, 1 or 1/2 bars: closer louder and higher, away lower
+ *   DOPPLER PASS   the sound passes by every 4, 2, 1 or 1/2 bars: closer louder and brighter (the edge: its pitch bends)
  *   MARKOV ECHO    a second voice answers each note, on the steps, with what came after it in your playing
  *   EMI BLEED      a phone's GSM bursts ("dit-didit") on the steps; a note wakes them
- *   SHEPARD        echoes an eighth apart, each one higher (lower left of the knob's middle), forever */
+ *   SHEPARD        echoes an eighth apart, each a fourth, fifth or octave higher (lower left of the knob's middle)
+ * The pitched ones keep to the key (fx_key): the hum, the whine, the buzzes, the cabinet, the answers. */
 #include "fx.h"
 #include "yk.h"
 #include "fastmath.h"
@@ -98,6 +99,38 @@ static inline uint32_t lrand_fx(uint32_t n)   /* 0 .. n-1 */
 static inline float sinT(float t) { return fm_sin_turns(t); }
 static inline float wrap(float p) { return p >= 1.0f ? p - 1.0f : p; }
 
+/* the key: what the pitched effects keep to */
+static int key_root;
+static uint16_t key_mask = 0xFFFu;
+static float key_hz = 261.63f;                       /* the root, in the octave above middle C */
+void fx_key(int root, uint16_t mask)
+{
+    key_root = ((root % 12) + 12) % 12;
+    key_mask = (uint16_t)(mask & 0xFFFu ? mask & 0xFFFu : 0xFFFu);
+    key_hz = 261.63f * fm_exp2f((float)key_root * (1.0f / 12.0f));
+}
+int fx_snap(int note)
+{
+    static const int8_t TRY[12] = {0, -1, 1, -2, 2, -3, 3, -4, 4, -5, 5, -6};
+    int k;
+    for (k = 0; k < 12; k++) {
+        int n = note + TRY[k], pc = ((n - key_root) % 12 + 12) % 12;
+        if (key_mask >> pc & 1u)
+            return n < 0 ? n + 12 : n > 127 ? n - 12 : n;
+    }
+    return note;
+}
+static float root_near(float hz)                     /* the root in the octave nearest hz */
+{
+    return key_hz * fm_exp2f(fm_floorf(fm_log2f(hz / key_hz) + 0.5f));
+}
+static float hum_f = 65.4f, emi_f = 261.6f, res_f = 130.8f;   /* (once a block: the key's notes they ring on) */
+static float hz_snap(float hz)                       /* a frequency to the scale's nearest note */
+{
+    float n = 69.0f + 12.0f * fm_log2f(hz * (1.0f / 440.0f));
+    return 440.0f * fm_exp2f(((float)fx_snap((int)fm_floorf(n + 0.5f)) - 69.0f) * (1.0f / 12.0f));
+}
+
 static inline float ring_read(const int16_t *b, uint32_t mask, uint32_t w, float d)   /* d samples back */
 {
     float r = (float)w - d;
@@ -115,7 +148,7 @@ static inline int16_t cell(float x) { return (int16_t)(fm_clampf(x, -1.99f, 1.99
 static float hum_ph;
 static float hum(float x, float a, float e)
 {
-    float p = hum_ph = wrap(hum_ph + 50.0f * DT), buzz, lvl;
+    float p = hum_ph = wrap(hum_ph + hum_f * DT), buzz, lvl;   /* (the mains, tuned to the key's root) */
     buzz = sinT(p) + 0.5f * sinT(2.0f * p) + 0.33f * sinT(3.0f * p) + 0.25f * sinT(4.0f * p) + 0.2f * sinT(5.0f * p);
     lvl = (0.03f + 0.12f * a + 0.3f * e) * (0.3f + 0.7f * fm_minf(env * 3.0f, 1.0f));
     x *= 1.0f - 0.55f * a * (0.5f + 0.5f * sinT(p));
@@ -124,13 +157,18 @@ static float hum(float x, float a, float e)
 }
 
 /* ---------------------------------------------------------------- COIL WHINE */
-static float wh_ph, wh_f = 6000.0f, wh_j;
+static float wh_ph, wh_f = 6000.0f, wh_j, wh_note = 6000.0f;
+static uint32_t wh_n;
 static float whine(float x, float a, float e)
 {
-    float tgt = 4500.0f + 7000.0f * fm_minf(env * 2.5f, 1.0f) * (0.3f + 0.7f * a) + 4000.0f * e, s, amp;
-    wh_f += (tgt - wh_f) * 0.0004f;                 /* (it glides: coils sing slowly) */
+    float s, amp;
+    if (!(wh_n++ & 63u)) {                           /* the tone it climbs to: a note of the key */
+        float tgt = 2200.0f + 3500.0f * fm_minf(env * 2.5f, 1.0f) * (0.3f + 0.7f * a) + 2000.0f * e;
+        wh_note = hz_snap(tgt);
+    }
+    wh_f += (wh_note - wh_f) * 0.0015f;             /* (it slides from note to note) */
     wh_j += (rnd() - wh_j) * 0.002f;
-    wh_ph = wrap(wh_ph + wh_f * (1.0f + 0.012f * wh_j) * DT);
+    wh_ph = wrap(wh_ph + wh_f * (1.0f + 0.002f * wh_j) * DT);
     s = sinT(wh_ph) + 0.25f * sinT(3.0f * wh_ph);
     amp = (0.03f + 0.1f * a) * fm_minf(env * 4.0f, 1.0f) + 0.15f * e;
     return x + amp * 0.5f * s;
@@ -159,7 +197,7 @@ static float brownout(float x, float a, float e)
     s = bo_sag;
     /* the speed: the read distance grows while it sags (slower: lower), shrinks back as it recovers */
     dtg = 40.0f + s * 1500.0f;
-    bo_d += fm_clampf(dtg - bo_d, -0.35f, 0.35f);
+    bo_d += fm_clampf(dtg - bo_d, -0.5f, 0.3333f);  /* (sagging a fifth below, recovering a fifth above: in key) */
     bo_buf[bo_w] = cell(x);
     y = ring_read(bo_buf, BROWN_LEN - 1u, bo_w, bo_d);
     bo_w = (bo_w + 1u) & (BROWN_LEN - 1u);
@@ -220,7 +258,7 @@ static float emi(float x, float a, float e)
         emi_gate = 0u;
     }
     emi_g = fm_flush(emi_g + ((float)emi_gate - emi_g) * 0.05f);
-    emi_ph = wrap(emi_ph + 217.0f * DT);
+    emi_ph = wrap(emi_ph + emi_f * DT);   /* (GSM's 217 Hz, moved to the key's root) */
     sq = emi_ph < 0.125f ? 1.0f : -0.14f;            /* (TDMA: one slot in eight) */
     emi_hp_y = fm_flush(0.96f * (emi_hp_y + sq - emi_hp_x));
     emi_hp_x = sq;
@@ -243,7 +281,10 @@ static float drift(float x, float a, float e)
     dr_ph = wrap(dr_ph + 7.0f * DT);
     dr_sq += ((dr_ph < 0.5f ? 1.0f : -1.0f) - dr_sq) * 0.01f;   /* two clocks fight */
     tgt = 900.0f + dr_lp * 750.0f * a + dr_sq * 500.0f * e;
-    dr_d += fm_clampf(tgt - dr_d, -0.25f, 0.25f);
+    {   /* how fast the clock may move = how far the pitch bends: a few cents in the knob's lower half */
+        float h = a > 0.5f ? a - 0.5f : 0.0f, lim = 0.003f + 0.6f * h * h + 0.25f * e;
+        dr_d += fm_clampf(tgt - dr_d, -lim, lim);
+    }
     dr_buf[dr_w] = cell(x);
     x = ring_read(dr_buf, DRIFT_LEN - 1u, dr_w, dr_d);
     dr_w = (dr_w + 1u) & (DRIFT_LEN - 1u);
@@ -303,8 +344,15 @@ static float underrun(float x, float a, float e)
         y *= (float)un_pos * (1.0f / 16.0f);
     if (++un_pos >= un_len) {                        /* again, half as long: the roll, towards a buzz */
         un_pos = 0u;
-        if (un_len > 64u)
+        if (un_len > 64u) {
             un_len >>= 1;
+            if (un_len < 1400u) {                    /* a buzz now: on the key's root */
+                float f = root_near(YK_FS / (float)un_len);
+                un_len = (uint32_t)(YK_FS / f + 0.5f);
+                if (un_len < 64u)
+                    un_len = (uint32_t)(YK_FS / (f * 0.5f) + 0.5f);
+            }
+        }
     }
     if (un_left)
         un_left--;
@@ -381,7 +429,7 @@ static float rs_d[3] = {400.0f, 280.0f, 230.0f}, rs_lp[3], rs_knock;
 static uint8_t rs_pend;
 static float reson(float x, float a, float e)
 {
-    static const float RATIO[3] = {1.0f, 1.414f, 1.732f};
+    static const float RATIO[3] = {1.0f, 1.5f, 2.0f};   /* root, fifth, octave: the cabinet rings in key */
     float out = 0.0f, in;
     int k;
     if (on_grid(&rs_pend, e > 0.0f && !rs_pend && rs_knock < 0.001f && rnd01() < 6.0f * DT))
@@ -390,7 +438,7 @@ static float reson(float x, float a, float e)
     rs_knock *= 0.995f;
     rs_knock = fm_flush(rs_knock);
     for (k = 0; k < 3; k++) {
-        float tgt = YK_FS / ((60.0f + 260.0f * (1.0f - a)) * RATIO[k]), y;
+        float tgt = YK_FS / (res_f * RATIO[k]), y;
         rs_d[k] += (tgt - rs_d[k]) * 0.0005f;
         y = ring_read(rs_buf[k], RES_LEN - 1u, rs_w, rs_d[k]);
         rs_lp[k] = fm_flush(rs_lp[k] + (y - rs_lp[k]) * 0.5f);
@@ -404,7 +452,7 @@ static float reson(float x, float a, float e)
 /* ---------------------------------------------------------------- DOPPLER PASS (tempo) */
 static int16_t *dp_buf;
 static uint32_t dp_w;
-static float dp_d = 300.0f;
+static float dp_d = 64.0f, dp_lp;
 static float doppler(float x, float a, float e)
 {
     static const float BEATS[4] = {16.0f, 8.0f, 4.0f, 2.0f};   /* a pass every 4, 2, 1, 1/2 bars */
@@ -413,15 +461,17 @@ static float doppler(float x, float a, float e)
     ph -= fm_floorf(ph);
     xpos = (ph - 0.5f) * 40.0f;                      /* metres along its way, closest at the middle */
     dist = fm_sqrtf(4.0f + xpos * xpos);
-    tgt = dist * (YK_FS / 343.0f);
+    /* the knob: it passes as loudness and brightness, in tune; the edge: the pitch bends with the speed too */
+    tgt = 64.0f + (dist - 2.0f) * (YK_FS / 343.0f) * e;
     if (tgt > (float)(DOP_LEN - 8u))
         tgt = (float)(DOP_LEN - 8u);
     dp_d += fm_clampf(tgt - dp_d, -0.4f, 0.4f);
     dp_buf[dp_w] = cell(x);
     y = ring_read(dp_buf, DOP_LEN - 1u, dp_w, dp_d);
     dp_w = (dp_w + 1u) & (DOP_LEN - 1u);
+    dp_lp = fm_flush(dp_lp + (y - dp_lp) * (0.04f + 0.96f / (1.0f + dist * 0.4f)));   /* far: darker */
     g = 7.0f / (1.0f + dist);
-    return y * fm_minf(g, 1.3f);
+    return dp_lp * fm_minf(g, 1.3f);
 }
 
 /* ---------------------------------------------------------------- BIT ROT (in the delay's memory) */
@@ -430,9 +480,9 @@ static uint32_t rot_len;
 static float rot_acc;
 static float bitrot(float x, float a, float e)
 {
-    rot_acc += a * a * 0.6f + e * 3.0f;              /* flips a sample */
+    rot_acc += a * a * a * 0.6f + e * 3.0f;          /* flips a sample (the knob's lower half: rarely, low bits) */
     while (rot_acc >= 1.0f && rot_buf) {
-        uint32_t i = lrand_fx(rot_len), b = e > 0.5f ? 8u + lrand_fx(7u) : lrand_fx(11u);
+        uint32_t i = lrand_fx(rot_len), b = e > 0.5f ? 8u + lrand_fx(7u) : lrand_fx(3u + (uint32_t)(8.0f * a));
         rot_buf[i] = (int16_t)(rot_buf[i] ^ (int16_t)(1u << b));
         rot_acc -= 1.0f;
     }
@@ -495,7 +545,7 @@ static float markov(float x, float a, float e)
         uint32_t every = e > 0.0f ? 1u : a < 0.5f ? 2u : 1u;   /* an answer every step or every other */
         if (++mk_ticks >= every) {
             mk_ticks = 0u;
-            mk_note = markov_next(mk_note);
+            mk_note = fx_snap(markov_next(mk_note));
             gv_play(&mk_v, mk_note, 0.25f + 0.15f * a);
             if (mk_left)
                 mk_left--;
@@ -525,7 +575,7 @@ static float mimic(float x, float a, float e)
         uint32_t n = mm_n < MM_N ? mm_n : MM_N, k = (mm_n - n + mm_i) % MM_N, gap;
         int note = mm_note[k];
         if (rnd01() < 0.6f * a)                      /* a little wrong */
-            note += (int)lrand_fx(5u) - 2 + (rnd01() < 0.2f ? 12 : 0);
+            note = fx_snap(note + (int)lrand_fx(5u) - 2 + (rnd01() < 0.2f ? 12 : 0));   /* (wrong, in key) */
         mm_v.crush = 1u;
         gv_play(&mm_v, note, 0.35f);
         if (mm_i + 1u < n) {                         /* the next one after the gap it had (give or take) */
@@ -553,8 +603,14 @@ static float sh_p, sh_lp, sh_hpx, sh_hpy, sh_d = 4800.0f;
 #define SH_W 2048.0f
 static float shepard(float x, float a, float e)
 {
-    float semis = (a - 0.5f) * 4.0f + (a >= 0.5f ? 3.0f : -3.0f) * e, ratio = fm_exp2f(semis * (1.0f / 12.0f)), pa, pb,
-          ya, yb, y, ga, gb, w;
+    /* each echo a fourth, a fifth or an octave away (left of the middle: down): what stays in key */
+    static const float STEP[6] = {-12.0f, -7.0f, -5.0f, 5.0f, 7.0f, 12.0f};
+    int si = (int)(a * 5.99f);
+    float semis, ratio, pa, pb, ya, yb, y, ga, gb, w;
+    if (e > 0.3f)
+        si = si < 3 ? 0 : 5;                         /* (the edge: octaves) */
+    semis = STEP[si];
+    ratio = fm_exp2f(semis * (1.0f / 12.0f));
     sh_d += ((float)fit(0.5f * spb, (uint32_t)(SH_LEN - SH_W - 8.0f)) - sh_d) * 0.0005f;   /* the echo: 1/8 */
     sh_p += ratio - 1.0f;                            /* two read taps slide: the pitch moves by ratio */
     if (sh_p >= SH_W)
@@ -635,6 +691,26 @@ void fx_tempo(float b, float grid)
 }
 
 float fx_beat(void) { return beat_pos; }
+
+static void steps_now(void)                          /* the step counters where the beat is (no tick from a move) */
+{
+    grid_idx = grid_beats > 0.0f ? (uint32_t)(beat_pos / grid_beats) : 0u;
+    base_idx = (uint32_t)(beat_pos * 4.0f);
+}
+void fx_beat_sync(int start)
+{
+    if (start) {
+        beat_pos = 0.0f;
+    } else {                                         /* towards the nearest whole beat: a quarter of the way */
+        float err = fm_floorf(beat_pos + 0.5f) - beat_pos;
+        beat_pos += err * 0.25f;
+        if (beat_pos < 0.0f)
+            beat_pos += 64.0f;
+        if (beat_pos >= 64.0f)
+            beat_pos -= 64.0f;
+    }
+    steps_now();
+}
 
 void fx_attach_delay(int16_t *cells, uint32_t n)
 {
@@ -719,6 +795,9 @@ void fx_render(float *buf, uint32_t n)
 {
     uint32_t i;
     int s;
+    hum_f = root_near(55.0f);
+    emi_f = root_near(217.0f);
+    res_f = root_near(60.0f + 200.0f * (1.0f - sl_amt_of(FX_RESON)));
     for (i = 0; i < n; i++) {
         float x = fm_flush(buf[i]), bps = bpm * (1.0f / 60.0f) * DT;   /* beats a sample */
         int any = 0;

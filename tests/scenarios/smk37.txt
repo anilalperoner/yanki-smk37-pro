@@ -32,28 +32,64 @@ smkkey 12 up
 wait 300
 expect note -1
 expect held 0
-# the tempo: ARP held, K8 the BPM, K7 the grid; ARP tapped, tap tempo
+# the tempo: ARP held, K8 the BPM, K7 the grid (1/16 at the start); ARP tapped, tap tempo
 expect bpm 1200
+expect grid 3
 smkbtn ARP press
 knob K8 8
-knob K7 3
-smkbtn ARP release
-wait 50
-expect bpm 1280
-expect grid 3
-shot 08-tempo.png
-smkbtn ARP tap
-wait 420
-smkbtn ARP tap
-wait 420
-smkbtn ARP tap
-wait 50
-expect bpm 1200
-smkbtn ARP press
 knob K7 -3
 smkbtn ARP release
 wait 50
+expect bpm 1280
 expect grid 0
+smkbtn ARP tap
+wait 420
+smkbtn ARP tap
+wait 420
+smkbtn ARP tap
+wait 50
+expect bpm 1200
+smkbtn ARP press
+knob K7 3
+smkbtn ARP release
+wait 50
+expect grid 3
+# the key: ARP held, K6 the root, K5 the scale, K4 the keys locked
+expect key 0
+expect scale 0
+smkbtn ARP press
+knob K6 2
+knob K5 1
+knob K4 1
+smkbtn ARP release
+wait 50
+expect key 2
+expect scale 1
+expect lock 1
+shot 08-tempo.png
+smkkey 15 down
+wait 50
+expect played 62
+smkkey 15 up
+smkbtn ARP press
+knob K4 -1
+knob K6 -2
+knob K5 -1
+smkbtn ARP release
+wait 50
+expect lock 0
+expect key 0
+expect scale 0
+# kept a while after the last change
+wait 2600
+expect saved_bpm 1200
+# an outside clock: 125 BPM (24 a beat, 20 ms apart) leads, then YANKI's own again
+clock 120 20
+expect ext 1
+expect tempo 125
+wait 700
+expect ext 0
+expect tempo 120
 # bank C (the synth) at power-on
 expect bank 2
 knob K4 -20 100

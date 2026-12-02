@@ -97,6 +97,7 @@ int main(int argc, char **argv)
         fx_init(pool);
         fx_attach_delay(dly, YK_DLY_LEN);
         fx_tempo(120.0f, 0.25f);                   /* 120 BPM, a 1/16 grid */
+        fx_key(9, 0x5ADu);                         /* A minor: the phrase's key */
         for (int s = 0; s < FX_SLOTS; s++)
             fx_slot(s, s);
         snprintf(name, sizeof name, "fx%c%d-%s", o < 8 ? 'a' : 'b', o % 8 + 1, FX_SHORT[f]);

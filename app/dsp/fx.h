@@ -30,6 +30,10 @@ void fx_slot(int slot, int fx);              /* which effect a slot holds (FX_NO
 void fx_set(int slot, int on, float amount, float extreme);   /* extreme 0..1 (0: the pad up) */
 void fx_tempo(float bpm, float grid_beats);  /* the tempo, and the grid's step in beats (0: no grid) */
 float fx_beat(void);                         /* where the beat is: 0 .. 64 beats (the screen, the lights) */
+void fx_key(int root, uint16_t mask);       /* the song's key: root 0..11 (C..B), mask bit i = i semitones above it
+                                             * in the scale (0xFFF: all). The pitched effects keep to it */
+int fx_snap(int note);                       /* the nearest note of the scale (down when two are as near) */
+void fx_beat_sync(int start);                /* an outside clock's beat came (start: its first, from 0) */
 void fx_note(int note, int vel);             /* a note began (EMI wakes up, the log hears it) */
 void fx_render(float *buf, uint32_t n);      /* in place */
 void fx_panic(void);
