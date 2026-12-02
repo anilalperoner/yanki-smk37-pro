@@ -632,7 +632,7 @@ static void knobs(uint32_t now)
                 knob[k] = fm_clampf(knob[k] + (float)d * step_for(k, now), 0.0f, 1.0f);
             }
             ui.big_bank = BANK_SYNTH;
-            if (k == KN_FB && knob[k] > 0.97f && d > 0)
+            if (k == KN_FB && knob[k] > 0.85f && d > 0)
                 log_put("fb > 1.0 runaway", "", "");
         } else {
             int slot = (bank - BANK_FXA) * 8 + k;
@@ -710,7 +710,7 @@ static void faders(void)
             int_text((int32_t)(x * 100.0f + 0.5f), t);
         }
         app_say(FV_NAME[w], t);
-        if (w == FV_FB && x > 0.97f)
+        if (w == FV_FB && x > 0.85f)
             log_put("fb > 1.0 runaway", "", "");
         ui.redraw = 1;
     }
@@ -992,7 +992,7 @@ static uint32_t dim(uint32_t c, uint32_t sh)    /* each channel shifted down */
 static void lights(uint32_t now)
 {
     uint32_t lit = 0u, p;
-    int run = (pads_on >> PD_FBMAX & 1u) || knob[KN_FB] > 0.97f;
+    int run = (pads_on >> PD_FBMAX & 1u) || knob[KN_FB] > 0.85f;
     if (st.oct < 0)
         lit |= 1u << PLAT_SMK_OCT_DOWN;
     if (st.oct > 0)
@@ -1395,7 +1395,7 @@ void app_ui_init(void)
     ui.last_touch = ui.boot_ms;
     ui.booted = 0u;
     ui.redraw = 1;
-    log_put("yanki 0.4 up", "", "");
+    log_put("yanki 0.5 up", "", "");
 }
 
 void app_frame(void)

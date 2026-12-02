@@ -55,7 +55,7 @@ Bank B follows the BPM always; its steps are the grid's, or 1/16 when the grid i
 | K4 | CUTOFF | 20 Hz … 18 kHz (the CUTOFF faders of fader banks A and C are the same value) |
 | K5 | PEAK | resonance; near the top it rings, at the top (~90 %) it oscillates by itself |
 | K6 | DELAY TIME | 20 ms … 1.3 s. It **glides** to the new time: turning it bends the echoes' pitch |
-| K7 | FEEDBACK | 0 … 100 %; near 100 % the delay keeps singing on its own |
+| K7 | FEEDBACK | as the little analog delays: long tails from the middle, near endless at three quarters, past it the delay runs away on its own (all pads blink red) |
 | K8 | GLIDE | 0 … ~1.5 s |
 
 1 % a detent, 4 % turned quickly, 0.2 % with SCALE held.

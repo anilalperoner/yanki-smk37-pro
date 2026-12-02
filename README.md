@@ -24,9 +24,9 @@ turns the keyboard into a small monophonic synth in the spirit of the pocket ana
   LFO int, cutoff, feedback
 - **A Nokia LCD in a server rack:** the machine's log and a scope of the output, a boot
 - Every sound is synthesized: no samples
-- Identity `SMK-37 Pro_9XY` from the version X.Y (0.4: `SMK-37 Pro_904`): the installer's `--info` tells it apart
+- Identity `SMK-37 Pro_9XY` from the version X.Y (0.5: `SMK-37 Pro_905`): the installer's `--info` tells it apart
 
-Unofficial; not affiliated with or endorsed by M-VAVE. **Beta**: 0.1 runs on one SMK-37 Pro; 0.2 too; 0.3 and 0.4 (tempo, the banks' new order) are tested on a computer: the engine,
+Unofficial; not affiliated with or endorsed by M-VAVE. **Beta**: 0.1 runs on one SMK-37 Pro; 0.2 too; 0.4 runs on one too; 0.5 (a stronger delay feedback) are tested on a computer: the engine,
 the controls (in a simulator) and the flash safety (on a real unit's flash image).
 
 Full control map: [YANKI.md](YANKI.md). Planned: USB MIDI clock.
@@ -42,10 +42,10 @@ Full control map: [YANKI.md](YANKI.md). Planned: USB MIDI clock.
 
 ## Install
 
-Download `yanki-smk37-0.4.fwsc` from the [releases](../../releases), check its SHA-256, then:
+Download `yanki-smk37-0.5.fwsc` from the [releases](../../releases), check its SHA-256, then:
 
 ```
-python3 fm1_install.py yanki-smk37-0.4.fwsc
+python3 fm1_install.py yanki-smk37-0.5.fwsc
 python3 fm1_install.py --info      # the running identity: SMK-37 Pro_903
 ```
 
@@ -64,7 +64,7 @@ Linux x86-64:
 
 ```
 scripts/bootstrap.sh     # fm1-base + felucca-bsp at tested commits with patches/ (the SMK-37 layer), the JieLi toolchain, 3 SDK files
-./build.sh               # app/build/yanki-smk37-0.4.fwsc  (identity SMK-37 Pro_904)
+./build.sh               # app/build/yanki-smk37-0.5.fwsc  (identity SMK-37 Pro_905)
 ./build.sh --host        # the simulator: app/build/host/yanki-smk37_host tests/scenarios/smk37.txt OUTDIR
 tests/run.sh             # the engine's demos (build/wav), the controls, the flash, loader and installer tests
 ```

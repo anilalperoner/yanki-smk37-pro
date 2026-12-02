@@ -148,11 +148,13 @@ void yk_render(float *out, uint32_t n)
     float d_tgt = (P->dly_samples > 0.0f ? P->dly_samples : (0.02f + P->dly_time * P->dly_time * 1.30f) * YK_FS) *
                   P->time_mul;
     float tone = 1.0f - fm_expf(-FM_TWO_PI * (6500.0f - 4200.0f * P->dly_time) * DT);
-    float fbg = P->freeze ? 1.0f : P->fb_max ? 1.22f : P->dly_fb * 1.06f;
+    /* the feedback as the little analog delays have it: long tails from the middle, near endless at three quarters,
+       over the edge (the loop's tanh holds it) in the last part; FB MAX further still */
+    float fbg = P->freeze ? 1.0f : P->fb_max ? 1.30f : 1.12f * (1.0f - fm_powf(1.0f - fm_clampf(P->dly_fb, 0.0f, 1.0f), 2.2f));
     float lvl_tgt = P->throw_on ? fm_maxf(P->dly_level, 0.9f) : P->dly_level;
     float send = P->throw_on ? 1.5f : 1.0f;
     float dry_tgt = P->dry_kill ? 0.0f : 1.0f;
-    float hiss = (P->fb_max || P->dly_fb > 0.97f) && !P->freeze ? 0.0006f : 0.0f;
+    float hiss = (P->fb_max || P->dly_fb > 0.85f) && !P->freeze ? 0.0006f : 0.0f;
     float meter = 0.0f;
     if (d_tgt > (float)(YK_DLY_LEN - 4u))
         d_tgt = (float)(YK_DLY_LEN - 4u);
