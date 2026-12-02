@@ -12,13 +12,16 @@ turns the keyboard into a small monophonic synth in the spirit of the pocket ana
   time grows; at full feedback it keeps singing on its own; FREEZE, THROW, TIME ½ / ×2 on the pads
 - **16 pads = live effects** (velocity = amount, SCALE + pad latches): delay throw, freeze, feedback max, filter
   throws, peak max, octave shifts, LFO sync, glide max
-- **Machine effects** on two more knob banks: ground hum, coil whine, brownout, fan shear, EMI bleed, clock drift,
-  packet loss, buffer underrun (FX A); a column each: knob amount, top pad on/off, lower pad the edge
+- **16 machine effects** on two more knob banks, a column each (knob amount, top pad on/off, lower pad the edge):
+  A: ground hum, coil whine, brownout, fan shear, EMI bleed, clock drift, packet loss, buffer underrun;
+  B: vocoder ghost, glitch scheduler, resonator room, doppler pass, bit rot, markov echo, mimic, shepard
+- **Three fader banks:** delay level, cutoff, pan, master / envelope, detune, FX mix, master / LFO rate, LFO int,
+  cutoff, feedback
 - **A Nokia LCD in a server rack:** the output's waveform behind, the machine's log, a boot
 - Every sound is synthesized: no samples
-- Identity `SMK-37 Pro_9XY` from the version X.Y (0.2: `SMK-37 Pro_902`): the installer's `--info` tells it apart
+- Identity `SMK-37 Pro_9XY` from the version X.Y (0.3: `SMK-37 Pro_903`): the installer's `--info` tells it apart
 
-Unofficial; not affiliated with or endorsed by M-VAVE. **Beta**: 0.1 runs on one SMK-37 Pro; 0.2 (the effects and the new screen) is tested on a computer: the engine,
+Unofficial; not affiliated with or endorsed by M-VAVE. **Beta**: 0.1 runs on one SMK-37 Pro; 0.2 too; 0.3 (bank B's effects, fader bank C) is tested on a computer: the engine,
 the controls (in a simulator) and the flash safety (on a real unit's flash image).
 
 Full control map: [YANKI.md](YANKI.md).
@@ -34,11 +37,11 @@ Full control map: [YANKI.md](YANKI.md).
 
 ## Install
 
-Download `yanki-smk37-0.2.fwsc` from the [releases](../../releases), check its SHA-256, then:
+Download `yanki-smk37-0.3.fwsc` from the [releases](../../releases), check its SHA-256, then:
 
 ```
-python3 fm1_install.py yanki-smk37-0.2.fwsc
-python3 fm1_install.py --info      # the running identity: SMK-37 Pro_902
+python3 fm1_install.py yanki-smk37-0.3.fwsc
+python3 fm1_install.py --info      # the running identity: SMK-37 Pro_903
 ```
 
 (`fm1_install.py` is fm1-base's installer with the SMK-37 layer, in `base/tools/` after `scripts/bootstrap.sh`;
@@ -56,7 +59,7 @@ Linux x86-64:
 
 ```
 scripts/bootstrap.sh     # fm1-base + felucca-bsp at tested commits with patches/ (the SMK-37 layer), the JieLi toolchain, 3 SDK files
-./build.sh               # app/build/yanki-smk37-0.2.fwsc  (identity SMK-37 Pro_902)
+./build.sh               # app/build/yanki-smk37-0.3.fwsc  (identity SMK-37 Pro_903)
 ./build.sh --host        # the simulator: app/build/host/yanki-smk37_host tests/scenarios/smk37.txt OUTDIR
 tests/run.sh             # the engine's demos (build/wav), the controls, the flash, loader and installer tests
 ```

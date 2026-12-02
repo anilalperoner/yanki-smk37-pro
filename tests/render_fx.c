@@ -48,7 +48,7 @@ static void run(float seconds)
     while (n) {
         uint32_t m = n > 128 ? 128 : n;
         int s;
-        for (s = 0; s < 8; s++)
+        for (s = 0; s < FX_SLOTS; s++)
             fx_set(s, cur < 0 ? 0 : (cur == 99 || s == cur), amt, (cur == 99 || s == cur) ? ext : 0.0f);
         yk_set(&P);
         yk_render(b, m);
@@ -85,31 +85,36 @@ int main(int argc, char **argv)
     const char *dir = argc > 1 ? argv[1] : ".";
     int f;
     char name[64];
-    for (f = 0; f <= FX_UNDERRUN; f++) {
+    for (f = 0; f < FX_N; f++) {
         memset(&P, 0, sizeof P);
         P.lfo_rate = 0.4f; P.cutoff = 0.6f; P.peak = 0.4f; P.dly_time = 0.4f; P.dly_fb = 0.35f;
         P.dly_level = 0.25f; P.env = 0.4f; P.time_mul = 1.0f; P.detune = 0.08f;
         yk_init(dly);
         fx_init(pool);
-        for (int s = 0; s < 8; s++)
+        fx_attach_delay(dly, YK_DLY_LEN);
+        for (int s = 0; s < FX_SLOTS; s++)
             fx_slot(s, s);
-        snprintf(name, sizeof name, "fx%d-%s", f + 1, FX_SHORT[f]);
+        snprintf(name, sizeof name, "fx%c%d-%s", f < 8 ? 'a' : 'b', f % 8 + 1, FX_SHORT[f]);
         for (char *c = name; *c; c++) *c = (*c >= 'A' && *c <= 'Z') ? *c + 32 : *c;
         wav_open(dir, name);
         cur = -1; amt = 0; ext = 0;
         phrase();                                  /* dry */
         cur = f; amt = 0.25f;
         phrase();                                  /* low */
+        if (f == FX_MIMIC)
+            run(2.6f);                             /* (it answers after a pause) */
         amt = 0.8f;
         phrase();                                  /* high */
+        if (f == FX_MIMIC)
+            run(2.6f);
         ext = 0.9f;                                /* the lower pad held */
         phrase();
         ext = 0.0f;
-        run(1.2f);
+        run(3.0f);                                 /* (MIMIC answers after a pause) */
         wav_close();
     }
     /* all eight on: the CPU */
-    wav_open(dir, "fx-hepsi");               /* all eight at once */
+    wav_open(dir, "fx-hepsi");               /* all sixteen at once */
     cur = 99; amt = 0.6f; ext = 0;
     phrase(); phrase();
     wav_close();

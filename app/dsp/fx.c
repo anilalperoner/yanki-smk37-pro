@@ -8,7 +8,16 @@
  *   EMI BLEED      a phone's GSM bursts ("dit-didit") wake with a note and sometimes by themselves
  *   CLOCK DRIFT    the sample clock wanders: a slow random walk of the speed, sometimes a jump
  *   PACKET LOSS    the sound cut into 10-40 ms packets, some dropped, some sent twice
- *   BUFFER UNDERRUN  now and then the last moment repeats, shorter each time, until it buzzes */
+ *   BUFFER UNDERRUN  now and then the last moment repeats, shorter each time, until it buzzes
+ * and the room and the mind (FX B):
+ *   VOCODER GHOST  the sound through three vowel formants that wander: a machine trying to speak
+ *   GLITCH SCHED   slices of the last moment repeated, reversed, sped up or cut, on a grid
+ *   RESONATOR      the rack's metal cabinet rings with what plays (three combs); the edge knocks on it
+ *   DOPPLER PASS   the sound passes by again and again: closer louder and higher, away lower
+ *   BIT ROT        bits of the delay's memory flip at random: the echoes decay into digital dust
+ *   MARKOV ECHO    a second voice answers each note with notes that, in what you played, came after it
+ *   MIMIC          after a pause the machine plays your last phrase back once, a little wrong
+ *   SHEPARD        each echo a semitone higher (lower at the left of the knob), forever */
 #include "fx.h"
 #include "yk.h"
 #include "fastmath.h"
@@ -20,18 +29,22 @@ const char *const FX_NAME[FX_N] = {"GROUND HUM", "COIL WHINE", "BROWNOUT", "FAN 
                                    "DOPPLER PASS", "BIT ROT", "MARKOV ECHO", "MIMIC", "SHEPARD"};
 const char *const FX_SHORT[FX_N] = {"HUM", "WHINE", "BROWN", "FAN", "EMI", "DRIFT", "PACKET", "UNDERRUN", "GHOST",
                                     "GLITCH", "RESON", "DOPPLER", "BITROT", "MARKOV", "MIMIC", "SHEPARD"};
-const char *const FX_KNOB[FX_N] = {"LEVEL", "LOAD", "SAGS", "RPM", "BURSTS", "WANDER", "LOSS", "HICCUPS", "-", "-",
-                                   "-", "-", "-", "-", "-", "-"};
+const char *const FX_KNOB[FX_N] = {"LEVEL", "LOAD", "SAGS", "RPM", "BURSTS", "WANDER", "LOSS", "HICCUPS", "BABBLE",
+                                   "CHAOS", "CABINET", "PASSES", "ROT", "ECHOES", "MUTATION", "CLIMB"};
 const uint32_t FX_RGB[FX_N] = {0xFF7000u, 0xFFFFFFu, 0xC01000u, 0x60D0FFu, 0xFFE000u, 0x00FF90u, 0xFF00A0u,
                                0xFF2020u, 0x8060FFu, 0xFF60FFu, 0xC0A040u, 0x00A0FFu, 0x80FF00u, 0x40FFFFu,
                                0xFFA0A0u, 0xA0A0FFu};
-int fx_ready(int fx) { return fx >= 0 && fx <= FX_UNDERRUN; }   /* (FX B: the next version) */
+int fx_ready(int fx) { return fx >= 0 && fx < FX_N; }
 
 /* buffers in the pool */
 #define BROWN_LEN 2048u
 #define DRIFT_LEN 4096u
-#define PKT_LEN 8192u
-#define UND_LEN 16384u
+#define PKT_LEN 4096u
+#define UND_LEN 8192u
+#define GL_LEN 8192u
+#define DOP_LEN 4096u
+#define SH_LEN 8192u
+#define RES_LEN 1024u                            /* each of the three combs */
 
 static struct {
     uint8_t fx;                          /* the effect held */
@@ -50,6 +63,11 @@ static inline float rnd(void)            /* -1..1 */
     return (float)(int32_t)seed * (1.0f / 2147483648.0f);
 }
 static inline float rnd01(void) { return 0.5f + 0.5f * rnd(); }
+static inline uint32_t lrand_fx(uint32_t n)   /* 0 .. n-1 */
+{
+    seed = seed * 1664525u + 1013904223u;
+    return n ? (seed >> 8) % n : 0u;
+}
 static inline float sinT(float t) { return fm_sin_turns(t); }
 static inline float wrap(float p) { return p >= 1.0f ? p - 1.0f : p; }
 
@@ -264,6 +282,272 @@ static float underrun(float x, float a, float e)
     return y;
 }
 
+/* ---------------------------------------------------------------- VOCODER GHOST */
+static const float VOWEL[5][3] = {{800.0f, 1150.0f, 2900.0f}, {400.0f, 1600.0f, 2700.0f}, {350.0f, 2300.0f, 3000.0f},
+                                  {450.0f, 800.0f, 2830.0f}, {325.0f, 700.0f, 2530.0f}};
+static float gh_lo[3], gh_bp[3], gh_pos, gh_tgt, gh_f[3] = {800.0f, 1150.0f, 2900.0f};
+static uint32_t gh_hold;
+static float ghost(float x, float a, float e)
+{
+    float out = 0.0f, q = 0.12f - 0.08f * e;
+    int k, v0, v1;
+    if (!gh_hold) {                                  /* the next vowel, sooner the higher the knob */
+        gh_tgt = 4.0f * rnd01();
+        gh_hold = (uint32_t)((0.5f - 0.42f * a - 0.06f * e) * (0.4f + rnd01()) * YK_FS);
+    } else {
+        gh_hold--;
+    }
+    gh_pos += (gh_tgt - gh_pos) * (0.0004f + 0.003f * a + 0.004f * e);
+    v0 = (int)gh_pos;
+    v1 = v0 < 4 ? v0 + 1 : 4;
+    for (k = 0; k < 3; k++) {                        /* a Chamberlin state-variable band-pass each */
+        float fq = VOWEL[v0][k] + (VOWEL[v1][k] - VOWEL[v0][k]) * (gh_pos - (float)v0), f, hp;
+        gh_f[k] += (fq - gh_f[k]) * 0.01f;
+        f = 2.0f * fm_sin_turns(gh_f[k] * (0.5f * DT));
+        gh_lo[k] = fm_flush(gh_lo[k] + f * gh_bp[k]);
+        hp = x - gh_lo[k] - q * gh_bp[k];
+        gh_bp[k] = fm_flush(fm_clampf(gh_bp[k] + f * hp, -4.0f, 4.0f));
+        out += gh_bp[k] * (k == 0 ? 1.0f : k == 1 ? 0.7f : 0.4f);
+    }
+    out *= 0.3f;
+    return x * (0.5f - 0.4f * a - 0.1f * e) + out * (0.8f + 0.5f * a);
+}
+
+/* ---------------------------------------------------------------- GLITCH SCHEDULER */
+static int16_t *gl_buf;
+static uint32_t gl_w, gl_cap, gl_pos, gl_len = 5512u;
+static uint8_t gl_mode;                              /* 0 pass, 1 repeat, 2 reverse, 3 double speed, 4 cut */
+static float glitch(float x, float a, float e)
+{
+    float y;
+    uint32_t edge;
+    if (++gl_pos >= gl_len) {                        /* a slice begins: what it does */
+        float p = 0.15f + 0.7f * a + e;
+        gl_pos = 0u;
+        gl_len = e > 0.0f ? 1378u << lrand_fx(2u) : 2756u << lrand_fx(2u);   /* 1/32 .. 1/8 at 120 */
+        if (gl_len > 5512u)
+            gl_len = 5512u;
+        gl_cap = (gl_w - gl_len) & (GL_LEN - 1u);
+        gl_mode = rnd01() < p ? (uint8_t)(1u + lrand_fx(4u)) : 0u;
+    }
+    gl_buf[gl_w] = cell(x);
+    gl_w = (gl_w + 1u) & (GL_LEN - 1u);
+    switch (gl_mode) {
+    case 1: y = (float)gl_buf[(gl_cap + gl_pos) & (GL_LEN - 1u)]; break;
+    case 2: y = (float)gl_buf[(gl_cap + gl_len - 1u - gl_pos) & (GL_LEN - 1u)]; break;
+    case 3: y = (float)gl_buf[(gl_cap + (2u * gl_pos) % gl_len) & (GL_LEN - 1u)]; break;
+    case 4: y = 0.0f; break;
+    default: return x;
+    }
+    y *= 1.0f / 16384.0f;
+    edge = gl_pos < gl_len - gl_pos ? gl_pos : gl_len - gl_pos;
+    return edge < 48u ? x + (y - x) * (float)edge * (1.0f / 48.0f) : y;
+}
+
+/* ---------------------------------------------------------------- RESONATOR ROOM */
+static int16_t *rs_buf[3];
+static uint32_t rs_w;
+static float rs_d[3] = {400.0f, 280.0f, 230.0f}, rs_lp[3], rs_knock;
+static float reson(float x, float a, float e)
+{
+    static const float RATIO[3] = {1.0f, 1.414f, 1.732f};
+    float out = 0.0f, in;
+    int k;
+    if (e > 0.0f && rs_knock < 0.001f && rnd01() < 6.0f * DT)
+        rs_knock = 0.8f * e;                         /* a knock on the cabinet */
+    in = x * 0.25f + rs_knock * rnd();
+    rs_knock *= 0.995f;
+    rs_knock = fm_flush(rs_knock);
+    for (k = 0; k < 3; k++) {
+        float tgt = YK_FS / ((60.0f + 260.0f * (1.0f - a)) * RATIO[k]), y;
+        rs_d[k] += (tgt - rs_d[k]) * 0.0005f;
+        y = ring_read(rs_buf[k], RES_LEN - 1u, rs_w, rs_d[k]);
+        rs_lp[k] = fm_flush(rs_lp[k] + (y - rs_lp[k]) * 0.5f);
+        rs_buf[k][rs_w] = cell(fm_tanhf(in + rs_lp[k] * (0.86f + 0.1f * e)));
+        out += y;
+    }
+    rs_w = (rs_w + 1u) & (RES_LEN - 1u);
+    return x * 0.6f + out * (0.4f + 0.3f * a);
+}
+
+/* ---------------------------------------------------------------- DOPPLER PASS */
+static int16_t *dp_buf;
+static uint32_t dp_w;
+static float dp_ph, dp_d = 300.0f;
+static float doppler(float x, float a, float e)
+{
+    float period = 4.0f - 3.2f * a, xpos, dist, tgt, y, g;
+    if (e > 0.0f)
+        period = 0.35f + 0.5f * (1.0f - e);          /* the edge: it circles fast */
+    dp_ph = wrap(dp_ph + DT / period);
+    xpos = (dp_ph - 0.5f) * 40.0f;                   /* metres along its way, closest at the middle */
+    dist = fm_sqrtf(4.0f + xpos * xpos);
+    tgt = dist * (YK_FS / 343.0f);
+    if (tgt > (float)(DOP_LEN - 8u))
+        tgt = (float)(DOP_LEN - 8u);
+    dp_d += fm_clampf(tgt - dp_d, -0.4f, 0.4f);
+    dp_buf[dp_w] = cell(x);
+    y = ring_read(dp_buf, DOP_LEN - 1u, dp_w, dp_d);
+    dp_w = (dp_w + 1u) & (DOP_LEN - 1u);
+    g = 7.0f / (1.0f + dist);
+    return y * fm_minf(g, 1.3f);
+}
+
+/* ---------------------------------------------------------------- BIT ROT (in the delay's memory) */
+static int16_t *rot_buf;
+static uint32_t rot_len;
+static float rot_acc;
+static float bitrot(float x, float a, float e)
+{
+    rot_acc += a * a * 0.6f + e * 3.0f;              /* flips a sample */
+    while (rot_acc >= 1.0f && rot_buf) {
+        uint32_t i = lrand_fx(rot_len), b = e > 0.5f ? 8u + lrand_fx(7u) : lrand_fx(11u);
+        rot_buf[i] = (int16_t)(rot_buf[i] ^ (int16_t)(1u << b));
+        rot_acc -= 1.0f;
+    }
+    return x;                                        /* (heard in the echoes, not here) */
+}
+
+/* ---------------------------------------------------------------- the second voice (MARKOV ECHO, MIMIC) */
+typedef struct {
+    float ph, f, ftgt, env, lp;
+    uint8_t crush;
+} gv_t;
+static float gv_run(gv_t *v)
+{
+    float s;
+    if (v->env < 0.0005f)
+        return 0.0f;
+    v->f += (v->ftgt - v->f) * 0.01f;
+    v->ph = wrap(v->ph + v->f * DT);
+    s = 4.0f * fm_fabsf(v->ph - 0.5f) - 1.0f;        /* triangle */
+    s += 0.3f * (v->ph < 0.5f ? 1.0f : -1.0f);
+    if (v->crush)
+        s = fm_floorf(s * 3.0f + 0.5f) * (1.0f / 3.0f);
+    v->lp = fm_flush(v->lp + (s - v->lp) * 0.2f);
+    v->env = fm_flush(v->env * 0.99985f);
+    return v->lp * v->env;
+}
+static void gv_play(gv_t *v, int note, float level)
+{
+    v->ftgt = 440.0f * fm_exp2f(((float)note - 69.0f) * (1.0f / 12.0f));
+    if (v->env < 0.01f)
+        v->f = v->ftgt;
+    v->env = level;
+}
+
+/* the notes played: what came after what */
+#define HIST 32u
+static uint8_t hist[HIST];
+static uint32_t hist_n;
+static int markov_next(int note)
+{
+    uint32_t i, n = hist_n < HIST ? hist_n : HIST, c = 0;
+    uint8_t cand[HIST];
+    for (i = 0; i + 1u < n; i++) {
+        uint32_t a = (hist_n - n + i) % HIST, b = (a + 1u) % HIST;
+        if (hist[a] == note)
+            cand[c++] = hist[b];
+    }
+    if (!c)
+        return note + (int)lrand_fx(2u) * 12 - 12 * (lrand_fx(3u) == 0u);   /* never heard: an octave */
+    return cand[lrand_fx(c)];
+}
+
+/* ---------------------------------------------------------------- MARKOV ECHO */
+static gv_t mk_v;
+static int mk_note = -1;
+static uint32_t mk_left, mk_timer;
+static float markov(float x, float a, float e)
+{
+    if (mk_note >= 0 && (mk_left || e > 0.0f)) {
+        if (!mk_timer) {
+            mk_note = markov_next(mk_note);
+            gv_play(&mk_v, mk_note, 0.25f + 0.15f * a);
+            mk_timer = (uint32_t)((e > 0.0f ? 0.11f : 0.22f - 0.06f * a) * YK_FS);
+            if (mk_left)
+                mk_left--;
+        }
+        mk_timer--;
+    }
+    return x + gv_run(&mk_v);
+}
+
+/* ---------------------------------------------------------------- MIMIC */
+#define MM_N 24u
+static uint8_t mm_note[MM_N];
+static uint32_t mm_t[MM_N], mm_n, mm_clock, mm_last, mm_i, mm_next;
+static uint8_t mm_playing;
+static gv_t mm_v;
+static float mm_amt;
+static float mimic(float x, float a, float e)
+{
+    mm_amt = a;
+    mm_clock++;
+    if (!mm_playing && mm_n >= 3u && (mm_clock - mm_last > (uint32_t)(1.6f * YK_FS) || e > 0.0f)) {
+        mm_playing = 1u;                             /* the pause: it answers */
+        mm_i = 0u;
+        mm_next = mm_clock + (uint32_t)(0.15f * YK_FS);
+    }
+    if (mm_playing && mm_clock >= mm_next) {
+        uint32_t n = mm_n < MM_N ? mm_n : MM_N, k = (mm_n - n + mm_i) % MM_N, gap;
+        int note = mm_note[k];
+        if (rnd01() < 0.6f * a)                      /* a little wrong */
+            note += (int)lrand_fx(5u) - 2 + (rnd01() < 0.2f ? 12 : 0);
+        mm_v.crush = 1u;
+        gv_play(&mm_v, note, 0.35f);
+        if (mm_i + 1u < n) {                         /* the next one after the gap it had (give or take) */
+            gap = mm_t[(k + 1u) % MM_N] - mm_t[k];
+            mm_i++;
+        } else {                                     /* the end: again at the edge, else it waits */
+            gap = (uint32_t)(0.6f * YK_FS);
+            mm_i = 0u;
+            mm_playing = e > 0.0f;
+            if (!mm_playing) {               /* answered once: it waits for a new phrase */
+                mm_last = mm_clock;
+                mm_n = 0u;
+            }
+        }
+        gap = (uint32_t)((float)gap * (0.85f + 0.3f * rnd01()));
+        mm_next = mm_clock + (gap < 2000u ? 2000u : gap > 88200u ? 88200u : gap);
+    }
+    return x + gv_run(&mm_v);
+}
+
+/* ---------------------------------------------------------------- SHEPARD */
+static int16_t *sh_buf;
+static uint32_t sh_w;
+static float sh_p, sh_lp, sh_hpx, sh_hpy;
+#define SH_D 4800.0f
+#define SH_W 2048.0f
+static float shepard(float x, float a, float e)
+{
+    float semis = (a - 0.5f) * 4.0f + (a >= 0.5f ? 3.0f : -3.0f) * e, ratio = fm_exp2f(semis * (1.0f / 12.0f)), pa, pb,
+          ya, yb, y, ga, gb, w;
+    sh_p += ratio - 1.0f;                            /* two read taps slide: the pitch moves by ratio */
+    if (sh_p >= SH_W)
+        sh_p -= SH_W;
+    if (sh_p < 0.0f)
+        sh_p += SH_W;
+    pa = sh_p;
+    pb = sh_p + SH_W * 0.5f;
+    if (pb >= SH_W)
+        pb -= SH_W;
+    ya = ring_read(sh_buf, SH_LEN - 1u, sh_w, SH_D + SH_W - pa);
+    yb = ring_read(sh_buf, SH_LEN - 1u, sh_w, SH_D + SH_W - pb);
+    ga = fm_sin_turns(pa * (0.5f / SH_W));
+    gb = fm_sin_turns(pb * (0.5f / SH_W));
+    y = ya * ga + yb * gb;
+    /* the loop: band-limited, so the climb fades at both ends and seems endless */
+    sh_lp = fm_flush(sh_lp + (y - sh_lp) * 0.35f);
+    sh_hpy = fm_flush(0.985f * (sh_hpy + sh_lp - sh_hpx));
+    sh_hpx = sh_lp;
+    w = fm_tanhf(x + sh_hpy * (0.72f + 0.2f * e));
+    sh_buf[sh_w] = cell(w);
+    sh_w = (sh_w + 1u) & (SH_LEN - 1u);
+    return x + 0.8f * y;
+}
+
 /* ---------------------------------------------------------------- the chain */
 void fx_init(int16_t *pool)
 {
@@ -274,6 +558,12 @@ void fx_init(int16_t *pool)
     dr_buf = bo_buf + BROWN_LEN;
     pk_buf = dr_buf + DRIFT_LEN;
     un_buf = pk_buf + PKT_LEN;
+    gl_buf = un_buf + UND_LEN;
+    dp_buf = gl_buf + GL_LEN;
+    sh_buf = dp_buf + DOP_LEN;
+    rs_buf[0] = sh_buf + SH_LEN;
+    rs_buf[1] = rs_buf[0] + RES_LEN;
+    rs_buf[2] = rs_buf[1] + RES_LEN;
     for (i = 0; i < FX_SLOTS; i++)
         sl[i].fx = FX_NONE;
 }
@@ -293,18 +583,60 @@ void fx_set(int slot, int on, float amount, float extreme)
     sl[slot].ext = fm_clampf(extreme, 0.0f, 1.0f);
 }
 
+static float sl_amt_of(int f)                   /* the amount of the slot that holds an effect */
+{
+    int s;
+    for (s = 0; s < FX_SLOTS; s++)
+        if (sl[s].fx == f)
+            return sl[s].amt;
+    return 0.5f;
+}
+
+void fx_attach_delay(int16_t *cells, uint32_t n)
+{
+    rot_buf = cells;
+    rot_len = n;
+}
+
 void fx_note(int note, int vel)
 {
-    (void)note;
-    if (vel > 0 && rnd01() < 0.7f)
+    if (vel <= 0)
+        return;
+    if (rnd01() < 0.7f)
         emi_burst(0.25f + 0.5f * rnd01());           /* (a phone near a cable: a note wakes it) */
+    hist[hist_n % HIST] = (uint8_t)note;             /* the history, for MARKOV ECHO */
+    hist_n++;
+    mk_note = note;                                  /* MARKOV ECHO answers this one */
+    mk_left = 2u + (uint32_t)(sl_amt_of(FX_MARKOV) * 6.0f);
+    mk_timer = (uint32_t)(0.2f * YK_FS);
+    mm_note[mm_n % MM_N] = (uint8_t)note;            /* MIMIC remembers the phrase */
+    mm_t[mm_n % MM_N] = mm_clock;
+    mm_n++;
+    mm_last = mm_clock;
+    if (mm_playing) {                                /* (playing again stops its answer) */
+        mm_playing = 0u;
+        mm_n = 1u;
+        mm_note[0] = (uint8_t)note;
+        mm_t[0] = mm_clock;
+    }
 }
 
 void fx_panic(void)
 {
+    uint32_t i;
     un_stuck = 0u;
     emi_left = 0u;
     bo_tgt = bo_sag = 0.0f;
+    gl_mode = 0u;
+    mk_left = 0u;
+    mk_v.env = mm_v.env = 0.0f;
+    mm_playing = 0u;
+    mm_n = 0u;
+    rs_knock = 0.0f;
+    for (i = 0; i < SH_LEN; i++)
+        sh_buf[i] = 0;
+    for (i = 0; i < RES_LEN; i++)
+        rs_buf[0][i] = rs_buf[1][i] = rs_buf[2][i] = 0;
 }
 
 float fx_activity(int slot) { return slot >= 0 && slot < FX_SLOTS ? sl[slot].act : 0.0f; }
@@ -327,6 +659,14 @@ static float run(int f, float x, float a, float e)
     case FX_DRIFT: return drift(x, a, e);
     case FX_PACKET: return packet(x, a, e);
     case FX_UNDERRUN: return underrun(x, a, e);
+    case FX_GHOST: return ghost(x, a, e);
+    case FX_GLITCH: return glitch(x, a, e);
+    case FX_RESON: return reson(x, a, e);
+    case FX_DOPPLER: return doppler(x, a, e);
+    case FX_BITROT: return bitrot(x, a, e);
+    case FX_MARKOV: return markov(x, a, e);
+    case FX_MIMIC: return mimic(x, a, e);
+    case FX_SHEPARD: return shepard(x, a, e);
     default: return x;
     }
 }
@@ -350,11 +690,13 @@ void fx_render(float *buf, uint32_t n)
             }
             sl[s].s_amt += (sl[s].amt - sl[s].s_amt) * 0.003f;
             sl[s].s_ext += (sl[s].ext - sl[s].s_ext) * 0.01f;
+            if (sl[s].ext == 0.0f && sl[s].s_ext < 0.002f)
+                sl[s].s_ext = 0.0f;                  /* (let go: the edge ends, not almost) */
             y = run(sl[s].fx, x, sl[s].s_amt, sl[s].s_ext);
             y = fm_flush(x + sl[s].mix * (y - x));
             sl[s].act = fm_flush(sl[s].act + (fm_minf(fm_fabsf(y - x) * 6.0f, 1.0f) - sl[s].act) * 0.001f);
             x = y;
         }
-        buf[i] = fm_flush(x);
+        buf[i] = fm_flush(fm_tanhf(x));            /* (the chain's own soft limit: sixteen on can be loud) */
     }
 }

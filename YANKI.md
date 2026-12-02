@@ -12,17 +12,24 @@ far the filter envelope opens. The notes also go out over USB MIDI; notes from U
 
 ## Banks (KNOB BANK)
 
-Press KNOB BANK to step through **SYNTH → FX A → FX B**; the screen's header says which (1/3, 2/3, 3/3). Hold KNOB
-BANK while turning a knob: that knob is SYNTH's for a moment, and the bank stays.
+Press KNOB BANK to step through **A → B → C**; the screen's header says which. YANKI starts on **C**.
 
-### SYNTH bank: knobs K1–K8
+| Bank | What | Header |
+|---|---|---|
+| A | the machine effects: 8 slots | A MACHINE |
+| B | the room and mind effects: 8 slots | B ROOM+MIND |
+| C | the synth (the 0.1 voice) and its 16 live pads | C SYNTH |
+
+Hold KNOB BANK while turning a knob: that knob is the synth's (bank C's) for a moment, and the bank stays.
+
+### Bank C (synth): knobs K1–K8
 
 | Knob | Does | Range |
 |---|---|---|
 | **K1** | PITCH | −24 … +24 semitones, a semitone a detent; **SCALE held:** 0.1 semitone |
 | K2 | LFO RATE | 0.05 … 40 Hz |
 | K3 | LFO AMOUNT | 0 … ±12 semitones (to pitch) or ±4 octaves (to the filter) |
-| K4 | CUTOFF | 20 Hz … 18 kHz (fader 2 of fader bank 1 is the same cutoff) |
+| K4 | CUTOFF | 20 Hz … 18 kHz (the CUTOFF faders of fader banks A and C are the same value) |
 | K5 | PEAK | resonance; near the top it rings, at the top (~90 %) it oscillates by itself |
 | K6 | DELAY TIME | 20 ms … 1.3 s. It **glides** to the new time: turning it bends the echoes' pitch |
 | K7 | FEEDBACK | 0 … 100 %; near 100 % the delay keeps singing on its own |
@@ -30,7 +37,7 @@ BANK while turning a knob: that knob is SYNTH's for a moment, and the bank stays
 
 1 % a detent, 4 % turned quickly, 0.2 % with SCALE held.
 
-### SYNTH bank: pads (live effects)
+### Bank C (synth): pads (live effects)
 
 While a pad is held its effect is on; velocity sets how much where it says so. **SCALE + pad** latches it; press it
 again to let it go.
@@ -46,7 +53,7 @@ the echoes; LFO MAX the LFO amount up to the velocity; CLEAR empties the delay; 
 to 4 octaves by velocity; PEAK MAX the resonance pushed up; OCT shifts while held; LFO SYNC each note restarts the
 LFO; GLIDE MAX a long glide while held.
 
-### FX A and FX B: the machine effects
+### Banks A and B: the effects
 
 Each bank has 8 **slots**, one a column: the knob, and the two pads under it.
 
@@ -60,7 +67,7 @@ Each bank has 8 **slots**, one a column: the knob, and the two pads under it.
 The slots run in order, FX A 1 → 8 then FX B 1 → 8, after the voice and its delay. Each effect's pads have its own
 colour; dim off, bright on.
 
-**FX A — machine internals**
+**Bank A — machine internals**
 
 | Slot | Effect | Knob | Lower pad (edge) |
 |---|---|---|---|
@@ -73,19 +80,35 @@ colour; dim off, bright on.
 | 7 | PACKET LOSS: 10–40 ms packets dropped or sent twice | loss | the link collapses |
 | 8 | BUFFER UNDERRUN: the last moment repeats, shorter each time, to a buzz | how often | stuck |
 
-**FX B — room and mind** (next version): VOCODER GHOST, GLITCH SCHEDULER, RESONATOR ROOM, DOPPLER PASS, BIT ROT,
-MARKOV ECHO, MIMIC, SHEPARD ESCAPE. Their slots show "SOON" and do nothing yet.
+**Bank B — the room and the mind**
+
+| Slot | Effect | Knob | Lower pad (edge) |
+|---|---|---|---|
+| 1 | VOCODER GHOST: three vowel formants wander: a machine trying to speak | babble | fast babble |
+| 2 | GLITCH SCHEDULER: slices repeated, reversed, sped up or cut, on a grid | chaos | every slice, shorter |
+| 3 | RESONATOR ROOM: the rack's metal cabinet rings with what plays | cabinet size | knocks on it |
+| 4 | DOPPLER PASS: the sound passes by again and again | passes | it circles fast |
+| 5 | BIT ROT: bits of the delay's memory flip: the echoes decay into dust | rot | the high bits too |
+| 6 | MARKOV ECHO: a second voice answers each note with what came after it in your playing | echoes | endless, faster |
+| 7 | MIMIC: after a pause it plays your last phrase back once, a little wrong | mutation | again and again |
+| 8 | SHEPARD: each echo higher (right of the middle) or lower (left), forever | climb | steeper |
+
+(The slots run A 1–8 then B 1–8, in signal order.)
 
 ## Faders (FADER BANK)
 
-| Fader | Bank 1 | Bank 2 |
-|---|---|---|
-| 1 | DELAY LEVEL | ENV (the filter envelope's amount and length) |
-| 2 | CUTOFF | DETUNE (bottom: second oscillator off; then a slow beat, a semitone near the middle, an octave at the top) |
-| 3 | PAN | FX MIX (the effects' wet; 100 % at the top) |
-| 4 | MASTER in dB: bottom silent, then −60 … 0 dB | (the same) |
+FADER BANK steps through **A → B → C** (its light: off on A, lit on B, blinking on C).
 
-After FADER BANK a fader **takes over when it passes** its value (the screen says MOVE TO PICK UP until then).
+| Fader | A | B | C |
+|---|---|---|---|
+| 1 | DELAY LEVEL | ENV (the filter envelope's amount and length) | LFO RATE |
+| 2 | CUTOFF | DETUNE (bottom: second oscillator off; up to an octave) | LFO INT (the LFO's amount) |
+| 3 | PAN | FX MIX (the effects' wet; 100 % at the top) | CUTOFF |
+| 4 | MASTER in dB: bottom silent, then −60 … 0 | MASTER | DELAY FEEDBACK |
+
+C's faders are the synth's knobs too (K2, K3, K4, K7): the last one moved wins. After FADER BANK a fader **takes
+over when it reaches or passes** its value (MOVE TO PICK UP until then); MASTER keeps its level while bank C's
+fader 4 is FEEDBACK.
 
 ## Wheels
 
@@ -103,22 +126,23 @@ After FADER BANK a fader **takes over when it passes** its value (the screen say
 | NOTE REPEAT | LFO target: PITCH / FILTER | lit on FILTER |
 | SEQ PLAY | clears the delay and the effects' buffers | lit while a note plays |
 | SCALE | held: fine steps on the knobs; SCALE + pad latches the pad | lit while held |
-| KNOB BANK | the knobs' bank (above) | lit on FX A / B, blinks on SYNTH |
-| FADER BANK | the faders' bank | lit on bank 2 |
+| KNOB BANK | the knobs' bank (above) | lit on A / B, blinks on C |
+| FADER BANK | the faders' bank | off A, lit B, blinks C |
 | SCALE + KNOB BANK | teaches the pitch wheel: then KNOB BANK at rest, full down, full up. Saved | |
 
 ## Screen
 
 A Nokia's green LCD in a server rack. The output's waveform runs behind everything. The header: YANKI, the bank, the
 note playing. Below: the bank (SYNTH: eight knob boxes; FX: eight slots with on / off, amount and how hard each
-works); a knob turned shows its value big for a moment. At the bottom the machine's log (notes, effects, faults, and
+works); a knob turned shows its value big for a moment. The footer: the master level, the pan, the fader bank and
+the audio's real load (CPU %; at 90 % or more it is drawn inverted and the log says so: nothing turns itself off). At the bottom the machine's log (notes, effects, faults, and
 now and then a line that should not be there); left alone for 8 s the log takes the screen. With effects on the
 screen frays a little too. At power-on the rack boots: its lines, then the logo with its echoes.
 
 ## Not in this version
 
 No sequencer, no presets (the knobs start at their defaults at power-on; the slots' effects and the pitch wheel's
-teaching are remembered), no Bluetooth MIDI, FX B's effects.
+teaching are remembered), no Bluetooth MIDI.
 
 ## Flash
 

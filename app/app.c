@@ -3,13 +3,14 @@
 /* YANKI on the M-VAVE SMK-37 Pro: the controls, the screen and the lights around the voice (dsp/yk.c) and the
  * machine effects (dsp/fx.c). YANKI.md has the whole map; in short:
  *   keys          mono, the last pressed plays, velocity to level and envelope
- *   KNOB BANK     the knobs' bank: SYNTH, FX A, FX B (held while a knob turns: that knob is SYNTH's, for a moment)
+ *   KNOB BANK     the knobs' bank: A (machine effects), B (room and mind effects), C (the synth; at power-on);
+ *                 held while a knob turns: that knob is the synth's, for a moment
  *                 SCALE + KNOB BANK teaches the pitch wheel (three presses: at rest, full down, full up)
- *   SYNTH bank    K1..K8 PITCH, LFO RATE, LFO AMOUNT, CUTOFF, PEAK, DELAY TIME, FEEDBACK, GLIDE; the 16 pads live
- *   FX banks      a column each: the knob the slot's amount, the top pad on / off (held while the knob turns: which
+ *   bank C        K1..K8 PITCH, LFO RATE, LFO AMOUNT, CUTOFF, PEAK, DELAY TIME, FEEDBACK, GLIDE; the 16 pads live
+ *   banks A, B    a column each: the knob the slot's amount, the top pad on / off (held while the knob turns: which
  *                 effect the slot holds), the lower pad the effect at its edge while held (velocity: how far)
- *   faders        FADER BANK 1: D.LEVEL, CUTOFF, PAN, MASTER; 2: ENV, DETUNE, FX MIX, MASTER (a fader takes over
- *                 when it passes its value); MASTER is fader 4 in dB always
+ *   faders        FADER BANK A: D.LEVEL, CUTOFF, PAN, MASTER; B: ENV, DETUNE, FX MIX, MASTER; C: LFO RATE,
+ *                 LFO INT, CUTOFF, FEEDBACK (after a change a fader takes over when it passes its value)
  *   buttons       OCTAVE -/+, PATCH the wave, CHORD the LFO's shape, NOTE REPEAT its target, SEQ PLAY clears the
  *                 delay, SCALE fine steps / latches a pad
  * The screen: a Nokia LCD in a server rack. The output's scope behind everything, the bank in front, a log of what
@@ -34,9 +35,10 @@ static const char *const KNOB_NAME[NKNOB] = {"PITCH", "LFO RATE", "LFO AMT", "CU
                                              "GLIDE"};
 static float knob[NKNOB] = {0.0f, 0.45f, 0.0f, 0.62f, 0.35f, 0.45f, 0.40f, 0.0f};   /* PITCH in semitones */
 
-enum { BANK_SYNTH, BANK_FXA, BANK_FXB, NBANK };
-static const char *const BANK_NAME[NBANK] = {"SYNTH", "FX A", "FX B"};
-static uint8_t bank;
+/* the knob banks: A and B the effects' slots, C the synth (0.1's voice); C at power-on */
+enum { BANK_FXA, BANK_FXB, BANK_SYNTH, NBANK };
+static const char *const BANK_NAME[NBANK] = {"A MACHINE", "B ROOM+MIND", "C SYNTH"};
+static uint8_t bank = BANK_SYNTH;
 
 /* the effects' slots: 0..7 FX A's columns, 8..15 FX B's */
 static float slot_amt[FX_SLOTS] = {0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f,
@@ -45,13 +47,17 @@ static uint16_t slot_on;
 static float slot_ext[FX_SLOTS];
 static float fx_mix = 1.0f;              /* the effects' wet (fader bank 2, fader 3) */
 
-/* the faders: two banks; fader 4 is MASTER in both */
-enum { FV_DLVL, FV_CUT, FV_PAN, FV_ENV, FV_DET, FV_FXMIX, NFV };
-static const char *const FV_NAME[NFV] = {"D.LEVEL", "CUTOFF", "PAN", "ENV", "DETUNE", "FX MIX"};
-static const uint8_t FADER_OF[2][3] = {{FV_DLVL, FV_CUT, FV_PAN}, {FV_ENV, FV_DET, FV_FXMIX}};
-static float fv[NFV] = {0.35f, 0.62f, 0.5f, 0.35f, 0.0f, 1.0f};
+/* the faders: three banks (FADER BANK). A: D.LEVEL, CUTOFF, PAN, MASTER; B: ENV, DETUNE, FX MIX, MASTER;
+ * C: LFO RATE, LFO INT, CUTOFF, FEEDBACK (the synth's own: a fader and its knob are one value, the last moved wins) */
+enum { FV_DLVL, FV_CUT, FV_PAN, FV_ENV, FV_DET, FV_FXMIX, FV_LRATE, FV_LINT, FV_FB, FV_MASTER, NFV };
+static const char *const FV_NAME[NFV] = {"D.LEVEL", "CUTOFF", "PAN", "ENV", "DETUNE", "FX MIX", "LFO RATE", "LFO INT",
+                                         "FEEDBACK", "MASTER"};
+static const uint8_t FADER_OF[3][4] = {{FV_DLVL, FV_CUT, FV_PAN, FV_MASTER}, {FV_ENV, FV_DET, FV_FXMIX, FV_MASTER},
+                                       {FV_LRATE, FV_LINT, FV_CUT, FV_FB}};
+static const char *const FBANK_NAME[3] = {"DLEVEL CUT PAN VOL", "ENV DETUNE FXMIX VOL", "RATE INT CUT FB"};
+static float fv[NFV] = {0.35f, 0.62f, 0.5f, 0.35f, 0.0f, 1.0f, 0.45f, 0.0f, 0.4f, 0.0f};
 static uint8_t fbank;
-static uint8_t f_armed[3] = {1, 1, 1};   /* the fader moves the value (0: waits to pass it, after FADER BANK) */
+static uint8_t f_armed[4] = {1, 1, 1, 1};   /* the fader moves its value (0: waits to pass it, after FADER BANK) */
 static int16_t master_x10 = -120;        /* MASTER in tenths of a dB, MASTER_OFF silent; until fader 4 is read */
 #define MASTER_OFF (-999)
 
@@ -225,6 +231,17 @@ void app_panic(void)
 
 static float fader_val(int v) { return fv[v]; }
 
+static int knob_of_fv(int w)            /* -1: not a knob's; else the synth knob the fader value is */
+{
+    return w == FV_CUT ? KN_CUT : w == FV_LRATE ? KN_LRATE : w == FV_LINT ? KN_LAMT : w == FV_FB ? KN_FB : -1;
+}
+
+static float fv_now(int w)               /* a fader value as it stands (a knob may have moved it) */
+{
+    int k = knob_of_fv(w);
+    return k >= 0 ? knob[k] : fv[w];
+}
+
 /* the UI's values into the engine's (the main loop; the render takes them once a block) */
 static void params_apply(void)
 {
@@ -304,6 +321,7 @@ void app_init(void)
     plat_smk_wheel_cal(set.pw_lo, set.pw_c, set.pw_hi);   /* (0: not taught, the wheel calibrates itself) */
     yk_init(dly_buf);
     fx_init(fx_pool);
+    fx_attach_delay(dly_buf, YK_DLY_LEN);
     slots_to_engine();
     params_apply();
     plat_master_set(0u);                 /* (MASTER comes up with fader 4) */
@@ -558,62 +576,65 @@ static void knobs(uint32_t now)
     }
 }
 
+static void master_from(int v)           /* fader position 0..127: the bottom silent; then -60 .. 0 dB */
+{
+    uint32_t q;
+    master_x10 = v == 0 ? (int16_t)MASTER_OFF : (int16_t)(-600 + (v - 1) * 600 / 126);
+    q = master_x10 <= MASTER_OFF ? 0u : (uint32_t)(fm_db2lin((float)master_x10 * 0.1f) * 4096.0f + 0.5f);
+    plat_master_set(q > 4096u ? 4096u : q);
+}
+
 static void faders(void)
 {
     static int16_t raw[4] = {-2, -2, -2, -2};
     int f;
     for (f = 0; f < 4; f++) {
-        int v = plat_smk_fader(f);
+        int v = plat_smk_fader(f), w = FADER_OF[fbank][f], k;
         float x;
+        char t[16];
         if (v < 0 || v == raw[f])
             continue;
         if (raw[f] != -2)
             touched();
-        raw[f] = (int16_t)v;
         x = (float)v * (1.0f / 127.0f);
-        if (f == 3) {                    /* MASTER: the bottom silent; then -60 .. 0 dB */
-            uint32_t q;
-            char t[16];
-            master_x10 = v == 0 ? (int16_t)MASTER_OFF : (int16_t)(-600 + (v - 1) * 600 / 126);
-            q = master_x10 <= MASTER_OFF ? 0u : (uint32_t)(fm_db2lin((float)master_x10 * 0.1f) * 4096.0f + 0.5f);
-            plat_master_set(q > 4096u ? 4096u : q);
+        if (!f_armed[f]) {               /* after FADER BANK: it takes over when it passes its value (or is at it) */
+            float px = raw[f] < 0 ? x : (float)raw[f] * (1.0f / 127.0f), val = fv_now(w);
+            raw[f] = (int16_t)v;
+            if (fm_fabsf(x - val) > 0.04f && (px - val) * (x - val) > 0.0f) {
+                app_say(FV_NAME[w], "MOVE TO PICK UP");
+                continue;
+            }
+            f_armed[f] = 1u;
+        }
+        raw[f] = (int16_t)v;
+        fv[w] = x;
+        k = knob_of_fv(w);
+        if (k >= 0)
+            knob[k] = x;
+        if (w == FV_FXMIX)
+            fx_mix = x;
+        if (w == FV_MASTER) {
+            master_from(v);
             master_text(t);
             text_cat(t, " dB");
-            app_say("MASTER", t);
+        } else if (w == FV_PAN) {
+            int32_t p = (int32_t)(x * 200.0f + 0.5f) - 100;
+            t[0] = 0;
+            if (p < -2) {
+                text_cat(t, "L");
+                int_text(-p, t + 1);
+            } else if (p > 2) {
+                text_cat(t, "R");
+                int_text(p, t + 1);
+            } else {
+                text_cat(t, "C");
+            }
         } else {
-            int w = FADER_OF[fbank][f];
-            if (!f_armed[f]) {           /* after FADER BANK: it takes over when it passes the value */
-                if (fm_fabsf(x - fv[w]) > 0.04f) {
-                    app_say(FV_NAME[w], "MOVE TO PICK UP");
-                    continue;
-                }
-                f_armed[f] = 1u;
-            }
-            fv[w] = x;
-            if (w == FV_CUT)
-                knob[KN_CUT] = x;        /* (the fader and K4 are one cutoff: the last moved wins) */
-            if (w == FV_FXMIX)
-                fx_mix = x;
-            {
-                char t[16];
-                if (w == FV_PAN) {
-                    int32_t p = (int32_t)(x * 200.0f + 0.5f) - 100;
-                    t[0] = 0;
-                    if (p < -2) {
-                        text_cat(t, "L");
-                        int_text(-p, t + 1);
-                    } else if (p > 2) {
-                        text_cat(t, "R");
-                        int_text(p, t + 1);
-                    } else {
-                        text_cat(t, "C");
-                    }
-                } else {
-                    int_text((int32_t)(x * 100.0f + 0.5f), t);
-                }
-                app_say(FV_NAME[w], t);
-            }
+            int_text((int32_t)(x * 100.0f + 0.5f), t);
         }
+        app_say(FV_NAME[w], t);
+        if (w == FV_FB && x > 0.97f)
+            log_put("fb > 1.0 runaway", "", "");
         ui.redraw = 1;
     }
 }
@@ -733,9 +754,12 @@ static void buttons(void)
         log_put("buffers flushed", "", "");
     }
     if (e >> PLAT_SMK_FADER_BANK & 1u) {
-        fbank ^= 1u;
-        f_armed[0] = f_armed[1] = f_armed[2] = 0u;
-        app_say("FADERS", fbank ? "ENV DETUNE FXMIX" : "DLEVEL CUT PAN");
+        fbank = (uint8_t)((fbank + 1u) % 3u);
+        f_armed[0] = f_armed[1] = f_armed[2] = f_armed[3] = 0u;
+        t[0] = (char)('A' + fbank);
+        t[1] = 0;
+        app_say("FADERS", FBANK_NAME[fbank]);
+        log_put("fader bank ", t, "");
     }
     /* KNOB BANK: pressed and let go, the next bank; held while a knob turns, that knob is SYNTH's for a moment.
      * SCALE with it: the pitch wheel taught */
@@ -883,7 +907,7 @@ static void lights(uint32_t now)
         lit |= 1u << PLAT_SMK_PLAY;
     if (bank != BANK_SYNTH || ((now >> 9) & 1u))   /* KNOB BANK: lit on the FX banks, a slow blink on SYNTH */
         lit |= 1u << PLAT_SMK_KNOB_BANK;
-    if (fbank)
+    if (fbank == 1u || (fbank == 2u && ((now >> 9) & 1u)))   /* FADER BANK: off A, lit B, blinking C */
         lit |= 1u << PLAT_SMK_FADER_BANK;
     plat_smk_leds(lit);
     ui.runaway = (uint8_t)run;
@@ -1031,13 +1055,7 @@ static void header(uint32_t now)
     int32_t x;
     cv_rect(0, 0, 240, 22, C_INK);
     x = px_text(5, 4, 2, "YANKI", C_GLASS);
-    t[0] = (char)('1' + bank);
-    t[1] = '/';
-    t[2] = '3';
-    t[3] = ' ';
-    t[4] = 0;
-    text_cat(t, BANK_NAME[bank]);
-    cv_text(x + 8, 5, &FONT_XS, t, C_GLASS);
+    cv_text(x + 8, 5, &FONT_XS, BANK_NAME[bank], C_GLASS);
     if (note_now >= 0) {
         note_name(note_now, t);
         px_text(235 - px_w(2, t), 4, 2, t, C_GLASS);
@@ -1082,7 +1100,7 @@ static void fx_body(int32_t y0, uint32_t now)
 {
     int c, base = (bank - BANK_FXA) * 8;
     char t[16];
-    cv_text(6, y0 + 1, &FONT_XS, bank == BANK_FXA ? "MACHINE INTERNALS" : "ROOM AND MIND", C_INK);
+    cv_text(6, y0 + 1, &FONT_XS, bank == BANK_FXA ? "MACHINE INTERNALS" : "THE ROOM AND THE MIND", C_INK);
     for (c = 0; c < 8; c++) {
         int slot = base + c, f = set.slot_fx[slot], ready = fx_ready(f);
         int32_t y = y0 + 16 + c * 14;
@@ -1152,8 +1170,23 @@ static void footer(int32_t y0)
         int32_t p = (int32_t)(fv[FV_PAN] * 200.0f + 0.5f) - 100;
         cv_text(92, y0 + 3, &FONT_XS, p < -2 ? "PAN L" : p > 2 ? "PAN R" : "PAN C", C_INK);
     }
-    cv_text(140, y0 + 3, &FONT_XS, fbank ? "FDR 2" : "FDR 1", C_INK);
-    cv_text(190, y0 + 3, &FONT_XS, "RACK 37", C_INK);
+    t[0] = 'F';
+    t[1] = 'D';
+    t[2] = 'R';
+    t[3] = ' ';
+    t[4] = (char)('A' + fbank);
+    t[5] = 0;
+    cv_text(136, y0 + 3, &FONT_XS, t, C_INK);
+    {   /* the audio's real load: how close the render is to its time */
+        uint32_t c = plat_cpu_pct();
+        t[0] = 0;
+        text_cat(t, c >= 90u ? "CPU!" : "CPU ");
+        int_text((int32_t)c, t + 4);
+        text_cat(t, "%");
+        cv_text(184, y0 + 3, &FONT_XS, t, C_INK);
+        if (c >= 90u)
+            cv_rect(182, y0 + 2, 56, 16, C_INK), cv_text(184, y0 + 3, &FONT_XS, t, C_GLASS);
+    }
 }
 
 static void rings(int32_t cx, int32_t cy, int32_t grow)   /* the logo's echoes: rings, wider and fainter */
@@ -1234,7 +1267,7 @@ void app_ui_init(void)
     ui.last_touch = ui.boot_ms;
     ui.booted = 0u;
     ui.redraw = 1;
-    log_put("yanki 0.2 up", "", "");
+    log_put("yanki 0.3 up", "", "");
 }
 
 void app_frame(void)
@@ -1253,6 +1286,13 @@ void app_frame(void)
         }
         ui.booted = 1u;
         ui.last_touch = now;
+    }
+    {   /* the audio near its limit: said, once in a while (nothing is turned off by itself) */
+        static uint32_t last_cpu_log;
+        if (plat_cpu_pct() >= 90u && now - last_cpu_log > 4000u) {
+            last_cpu_log = now;
+            log_num("cpu ", (int32_t)plat_cpu_pct(), "% overload");
+        }
     }
     ev = fx_events();                    /* the faults the effects made, into the log */
     if (ev & FXE_UNDERRUN)
@@ -1311,8 +1351,8 @@ int app_expect(const char *what, int *got)
         *got = slot_ext[(atoi(what + 7) + 15) % 16] > 0.0f;
     else if (!strncmp(what, "knob", 4))
         *got = (int)(knob[(atoi(what + 4) + 7) % 8] * 100.0f + (knob[(atoi(what + 4) + 7) % 8] < 0 ? -0.5f : 0.5f));
-    else if (!strncmp(what, "fv", 2))        /* fvN (1..6): D.LEVEL CUTOFF PAN ENV DETUNE FXMIX x100 */
-        *got = (int)(fv[(atoi(what + 2) + 5) % 6] * 100.0f + 0.5f);
+    else if (!strncmp(what, "fv", 2))        /* fvN (1..9): D.LEVEL CUTOFF PAN ENV DETUNE FXMIX RATE INT FB x100 */
+        *got = (int)(fv_now((atoi(what + 2) + NFV - 1) % NFV) * 100.0f + 0.5f);
     else if (!strcmp(what, "held"))
         *got = (int)nheld;
     else if (!strcmp(what, "cal"))

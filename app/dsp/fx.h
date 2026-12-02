@@ -9,7 +9,7 @@
 enum {
     /* FX A: the machine's insides */
     FX_HUM, FX_WHINE, FX_BROWNOUT, FX_FAN, FX_EMI, FX_DRIFT, FX_PACKET, FX_UNDERRUN,
-    /* FX B (to come): the room and the mind */
+    /* FX B: the room and the mind */
     FX_GHOST, FX_GLITCH, FX_RESON, FX_DOPPLER, FX_BITROT, FX_MARKOV, FX_MIMIC, FX_SHEPARD,
     FX_N
 };
@@ -20,10 +20,11 @@ extern const char *const FX_NAME[FX_N];      /* "GROUND HUM" .. */
 extern const char *const FX_SHORT[FX_N];     /* 8 characters at most: "HUM" .. */
 extern const char *const FX_KNOB[FX_N];      /* what its knob is: "LEVEL", "RPM" .. */
 extern const uint32_t FX_RGB[FX_N];          /* its pad colour */
-int fx_ready(int fx);                        /* made yet (FX B: not in this version) */
+int fx_ready(int fx);                        /* made (all of them, since 0.3) */
 
-#define FX_POOL_CELLS 32768u                 /* the effects' buffers: 16-bit cells (64 KB, in the pool) */
+#define FX_POOL_CELLS 41984u                 /* the effects' buffers: 16-bit cells (82 KB, in the pool) */
 void fx_init(int16_t *pool);
+void fx_attach_delay(int16_t *cells, uint32_t n);   /* the voice's delay line, for BIT ROT */
 void fx_slot(int slot, int fx);              /* which effect a slot holds (FX_NONE: empty) */
 void fx_set(int slot, int on, float amount, float extreme);   /* extreme 0..1 (0: the pad up) */
 void fx_note(int note, int vel);             /* a note began (EMI wakes up, the log hears it) */
