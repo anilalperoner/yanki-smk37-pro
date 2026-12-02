@@ -1,5 +1,9 @@
 # YANKI — a mono synth with a dirty space delay for the M-VAVE SMK-37 Pro
 
+[![release](https://img.shields.io/github/v/release/anilalperoner/yanki-smk37-pro?include_prereleases&label=release)](../../releases)
+[![build](https://github.com/anilalperoner/yanki-smk37-pro/actions/workflows/build.yml/badge.svg)](../../actions/workflows/build.yml)
+[![licence](https://img.shields.io/badge/licence-MPL--2.0-blue)](LICENSE)
+
 **YANKI** (Turkish for *echo*) is an unofficial, open-source firmware for the **M-VAVE SMK-37 Pro** keyboard. It
 turns the keyboard into a small monophonic synth in the spirit of the pocket analog synths with a delay built in:
 
@@ -59,7 +63,8 @@ Recorded from YANKI's own engine (the code that runs on the keyboard, run on a c
 <img src="docs/img/idle.png" width="240" alt="idle: the log and the scope">
 </p>
 
-Problems installing or playing: [open an issue](../../issues/new/choose).
+Problems installing or playing: [open an issue](../../issues/new/choose). What changed in each version:
+[CHANGELOG.md](CHANGELOG.md). Building and changing it: [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Before you install
 
