@@ -11,8 +11,6 @@ the SMK's lights and plat_smk_* (plat.h). The host simulator takes the SMK's con
 fm1_install.py: the 36-block stock SMK package, the SMK ports, the model checked on every path. tests/smk37_*.
 The FM-1 build is byte-identical.
 
-Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_017frr3CCfNfZ1BYtC4roL1u
 ---
  bsp                         |   2 +-
  device/lcd.c                |  25 +++++

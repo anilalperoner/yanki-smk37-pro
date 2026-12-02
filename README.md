@@ -9,7 +9,7 @@ turns the keyboard into a small monophonic synth in the spirit of the pocket ana
 - **LFO:** triangle or square, to the pitch or to the filter; the mod wheel adds to it
 - **Glide** and a **filter envelope** (velocity opens it further)
 - **Space delay:** a dirty line whose time *glides*, so turning it bends the echoes' pitch; the loop darkens as the
-  time grows; at full feedback it keeps singing on its own; FREEZE, THROW, TIME ½ / ×2 on the pads
+  time grows; from the middle of FEEDBACK the tails run long, at the top it runs away; FREEZE, THROW, TIME ½ / ×2 on the pads
 - **16 pads = live effects** (velocity = amount, SCALE + pad latches): delay throw, freeze, feedback max, filter
   throws, peak max, octave shifts, LFO sync, glide max
 - **16 machine effects** on two more knob banks, a column each (knob amount, top pad on/off, lower pad the edge),
@@ -27,10 +27,39 @@ turns the keyboard into a small monophonic synth in the spirit of the pocket ana
 - Every sound is synthesized: no samples
 - Identity `SMK-37 Pro_9XY` from the version X.Y (0.6: `SMK-37 Pro_906`): the installer's `--info` tells it apart
 
-Unofficial; not affiliated with or endorsed by M-VAVE. **Beta**: 0.1 runs on one SMK-37 Pro; 0.2 and 0.4 too; 0.5 and 0.6 (the feedback, the key, the MIDI clock) are tested on a computer: the engine,
+Unofficial; not affiliated with or endorsed by M-VAVE. **Beta**: 0.1 to 0.4 run on one SMK-37 Pro; 0.5 and 0.6 (the feedback, the key, the MIDI clock) are tested on a computer: the engine,
 the controls (in a simulator) and the flash safety (on a real unit's flash image).
 
 Full control map: [YANKI.md](YANKI.md).
+
+## Hear it
+
+Recorded from YANKI's own engine (the code that runs on the keyboard, run on a computer), at 120 BPM:
+
+| | |
+|---|---|
+| [space delay](docs/audio/space-delay.mp3) | turning the delay's time: the echoes bend |
+| [filter scream](docs/audio/filter-scream.mp3) | PEAK up, the filter oscillating |
+| [bass glide](docs/audio/bass-glide.mp3) | low notes, gliding |
+| [all the effects](docs/audio/all-effects.mp3) | the machine effects one after another |
+| [buffer underrun](docs/audio/underrun.mp3) | a roll, halving to a buzz on the key's root |
+| [resonator room](docs/audio/resonator.mp3) | the rack's cabinet ringing in key |
+| [vocoder ghost](docs/audio/vocoder-ghost.mp3) | a machine trying to speak |
+| [shepard](docs/audio/shepard.mp3) | echoes climbing in fourths, fifths or octaves |
+
+## See it
+
+<p>
+<img src="docs/img/boot.png" width="240" alt="boot">
+<img src="docs/img/synth.png" width="240" alt="the synth's knobs">
+<img src="docs/img/key.png" width="240" alt="the tempo and the key">
+<img src="docs/img/bank-a.png" width="240" alt="bank A: free effects">
+<img src="docs/img/bank-b.png" width="240" alt="bank B: tempo effects">
+<img src="docs/img/runaway.png" width="240" alt="the delay running away">
+<img src="docs/img/idle.png" width="240" alt="idle: the log and the scope">
+</p>
+
+Problems installing or playing: [open an issue](../../issues/new/choose).
 
 ## Before you install
 
@@ -86,6 +115,8 @@ never go into the repository.
 | `tests/cpu_fx.c` | the effects' CPU against the voice |
 | `tests/scenarios/smk37.txt` | the controls in fm1-base's host simulator |
 | `patches/` | the SMK-37 layer on fm1-base and felucca-bsp (`BOARD=smk37`): the same layer as the CHOPPAH SMK-37 Pro port's beta 1 (pad release, pitch wheel), plus firmware.json naming the SMK |
+| `docs/audio/`, `docs/img/` | the recordings and the screens above |
+| `.github/ISSUE_TEMPLATE/` | the forms for an issue |
 | `fmhub.json` | the card on The Firmware Hub |
 
 ## Credits and licence

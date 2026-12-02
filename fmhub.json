@@ -1,8 +1,14 @@
 {
-  "what": "A mono synth with a dirty space delay and 16 machine effects, free or locked to a BPM: hum, coil whine, brownouts, packet loss, a vocoder ghost, a markov echo, a mimic... A Nokia LCD in a server rack. Every sound is synthesized.",
+  "what": "A mono synth with a dirty space delay that runs away, and 16 machine effects: hum, coil whine, brownouts, packet loss, a vocoder ghost, a markov echo, a mimic. Locks to a BPM, a MIDI clock and a key. A Nokia LCD in a server rack. Every sound is synthesized.",
   "author": "Anil Alper Oner",
   "kinds": "synth",
   "image": "docs/img/screen.png",
   "color": "#FF6E28",
-  "sounds": "none"
+  "sounds": "own",
+  "smk37": {
+    "what": "A mono synth with a dirty space delay that runs away, and 16 machine effects: hum, coil whine, brownouts, packet loss, a vocoder ghost, a markov echo, a mimic. Locks to a BPM, a MIDI clock and a key. A Nokia LCD in a server rack. Every sound is synthesized.",
+    "image": "docs/img/screen.png",
+    "install": "https://github.com/anilalperoner/yanki-smk37-pro#install",
+    "guide": "https://github.com/anilalperoner/yanki-smk37-pro/blob/main/YANKI.md"
+  }
 }

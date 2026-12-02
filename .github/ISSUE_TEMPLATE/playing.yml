@@ -1,0 +1,25 @@
+name: Something sounds or works wrong
+description: A knob, pad, effect, the tempo, the key or the screen does not do what YANKI.md says
+labels: [bug]
+body:
+  - type: input
+    id: identity
+    attributes:
+      label: Identity
+      description: "python3 fm1_install.py --info (e.g. SMK-37 Pro_906)"
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: What you did
+      placeholder: "Bank B, slot 2 (UNDERRUN) on, grid 1/16, held C3..."
+    validations:
+      required: true
+  - type: textarea
+    id: heard
+    attributes:
+      label: What you heard or saw, and what you expected
+      description: A short recording or a photo of the screen helps
+    validations:
+      required: true

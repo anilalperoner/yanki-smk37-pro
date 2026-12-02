@@ -1,0 +1,38 @@
+name: Installing or going back
+description: The installer failed, the keyboard did not start, or going back to V016 did not work
+labels: [install]
+body:
+  - type: input
+    id: version
+    attributes:
+      label: Which YANKI
+      placeholder: yanki-smk37-0.6.fwsc
+    validations:
+      required: true
+  - type: input
+    id: from
+    attributes:
+      label: What the keyboard ran before
+      description: "python3 fm1_install.py --info, before installing (e.g. SMK-37 Pro_016)"
+    validations:
+      required: true
+  - type: dropdown
+    id: model
+    attributes:
+      label: Keyboard
+      options: [SMK-37 Pro, another model]
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: The installer's whole output, and what the screen showed
+      render: text
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: Computer
+      placeholder: Ubuntu 24.04 / macOS 15 / Windows 11

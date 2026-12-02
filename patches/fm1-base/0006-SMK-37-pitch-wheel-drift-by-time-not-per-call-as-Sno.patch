@@ -4,8 +4,6 @@ Date: Tue, 1 Dec 2026 23:38:54 +0300
 Subject: [PATCH 6/7] SMK-37: pitch wheel drift by time, not per call (as
  Snoop37)
 
-Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_017frr3CCfNfZ1BYtC4roL1u
 ---
  device/plat_fm1.c | 35 ++++++++++++++---------------------
  1 file changed, 14 insertions(+), 21 deletions(-)

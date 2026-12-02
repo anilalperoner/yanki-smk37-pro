@@ -11,8 +11,6 @@ the write windows of the app and the loader. chip/ota.c stages at 0xBB000 with t
 an FM-1 package on the SMK; the loader writes 0x4000..0x9CFFF and clears the VM's records only. Everything behind
 BOARD_SMK37: the FM-1 build is byte-identical.
 
-Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_017frr3CCfNfZ1BYtC4roL1u
 ---
  boards/smk37/fm1_adc.h      |   6 +
  boards/smk37/fm1_audio.h    |   5 +
