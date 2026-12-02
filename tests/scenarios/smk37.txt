@@ -14,8 +14,8 @@ expect_smk master 0
 fader 3 64
 wait 50
 expect master -300
-expect fv2 62
-expect knob4 62
+expect fv4 62
+expect fv5 50
 wav play.wav
 shot 00-start.png
 # keys: mono, the last pressed plays, back to the one still held
@@ -32,6 +32,28 @@ smkkey 12 up
 wait 300
 expect note -1
 expect held 0
+# the tempo: ARP held, K8 the BPM, K7 the grid; ARP tapped, tap tempo
+expect bpm 1200
+smkbtn ARP press
+knob K8 8
+knob K7 3
+smkbtn ARP release
+wait 50
+expect bpm 1280
+expect grid 3
+shot 08-tempo.png
+smkbtn ARP tap
+wait 420
+smkbtn ARP tap
+wait 420
+smkbtn ARP tap
+wait 50
+expect bpm 1200
+smkbtn ARP press
+knob K7 -3
+smkbtn ARP release
+wait 50
+expect grid 0
 # bank C (the synth) at power-on
 expect bank 2
 knob K4 -20 100
@@ -87,8 +109,8 @@ smkkey 0 up
 smkbtn KNOB_BANK tap
 wait 50
 expect bank 0
-# FX A: column 4 (FAN SHEAR): top pad on, knob its amount, lower pad its edge
-expect slotfx4 3
+# bank A: column 4 (CLOCK DRIFT): top pad on, knob its amount, lower pad its edge
+expect slotfx4 5
 pad 3 tap 100
 wait 50
 expect slot_on 8
@@ -137,8 +159,8 @@ smkkey 9 up
 smkbtn KNOB_BANK tap
 wait 50
 expect bank 1
-# FX B: slot 9 (VOCODER GHOST) and 14 (MIMIC) on
-expect slotfx9 8
+# bank B: slot 9 (GLITCH) and 15 (EMI) on
+expect slotfx9 9
 pad 0 tap 100
 pad 6 tap 100
 wait 50

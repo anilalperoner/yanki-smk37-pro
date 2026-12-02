@@ -34,6 +34,8 @@ typedef struct {
     float oct;                           /* octaves added to the pitch */
     uint8_t lfo_sync;                    /* a new note restarts the LFO */
     uint8_t dry_kill;                    /* the dry voice muted: only the delay */
+    /* the tempo (a grid on): the delay time and the LFO's rate from it instead of their knobs; 0: free */
+    float dly_samples, lfo_hz;
 } yk_params_t;
 
 void yk_init(int16_t *dly_buf);          /* the delay line, YK_DLY_LEN cells (zeroed here) */

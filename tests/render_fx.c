@@ -68,16 +68,16 @@ static void run(float seconds)
         n -= m;
     }
 }
-static void phrase(void)
+static void phrase(void)                     /* eighths at 120 BPM: 2 s */
 {
     static const int line[] = {45, 48, 52, 57, 55, 52, 50, 48};
     int k;
     for (k = 0; k < 8; k++) {
         yk_note_on(line[k], 90 + 30 * (k % 4 == 0));
         fx_note(line[k], 100);
-        run(0.2f);
+        run(0.18f);
         yk_note_off();
-        run(0.08f);
+        run(0.07f);
     }
 }
 int main(int argc, char **argv)
@@ -92,6 +92,7 @@ int main(int argc, char **argv)
         yk_init(dly);
         fx_init(pool);
         fx_attach_delay(dly, YK_DLY_LEN);
+        fx_tempo(120.0f, 0.25f);                   /* 120 BPM, a 1/16 grid */
         for (int s = 0; s < FX_SLOTS; s++)
             fx_slot(s, s);
         snprintf(name, sizeof name, "fx%c%d-%s", f < 8 ? 'a' : 'b', f % 8 + 1, FX_SHORT[f]);

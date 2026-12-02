@@ -1,5 +1,5 @@
 {
-  "what": "A mono synth with a dirty space delay and 16 machine effects: hum, coil whine, brownouts, packet loss, a vocoder ghost, a markov echo, a mimic... A Nokia LCD in a server rack. Every sound is synthesized.",
+  "what": "A mono synth with a dirty space delay and 16 machine effects, free or locked to a BPM: hum, coil whine, brownouts, packet loss, a vocoder ghost, a markov echo, a mimic... A Nokia LCD in a server rack. Every sound is synthesized.",
   "author": "Anil Alper Oner",
   "kinds": "synth",
   "image": "docs/img/screen.png",

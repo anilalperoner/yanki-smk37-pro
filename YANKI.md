@@ -10,17 +10,40 @@ synthesized; there are no samples.
 still held before it plays again (legato: no new envelope, the glide slides there). Velocity sets the level and how
 far the filter envelope opens. The notes also go out over USB MIDI; notes from USB MIDI play YANKI.
 
+## The flow
+
+**C SYNTH → A FREE → B TEMPO → out.** The voice (and its delay) first, then the machine wears it (bank A's
+effects, slot 1 → 8), then the tempo cuts it all (bank B's, slot 1 → 8). With no effect on, the output is the voice
+as it is.
+
 ## Banks (KNOB BANK)
 
 Press KNOB BANK to step through **A → B → C**; the screen's header says which. YANKI starts on **C**.
 
 | Bank | What | Header |
 |---|---|---|
-| A | the machine effects: 8 slots | A MACHINE |
-| B | the room and mind effects: 8 slots | B ROOM+MIND |
+| A | the free effects: they run in their own time; their sudden moments land on the grid | A FREE |
+| B | the tempo effects: locked to the BPM | B TEMPO |
 | C | the synth (the 0.1 voice) and its 16 live pads | C SYNTH |
 
 Hold KNOB BANK while turning a knob: that knob is the synth's (bank C's) for a moment, and the bank stays.
+
+## Tempo (ARP)
+
+| Control | Does |
+|---|---|
+| ARP held + K8 | BPM, 40 … 240 (a step a detent, 5 turned quickly, 0.1 with SCALE) |
+| ARP held + K7 | GRID: OFF, 1/4, 1/8, 1/16, 1/32, 1/8T, 1/16T |
+| ARP tapped | tap tempo (two taps or more, up to two seconds apart) |
+
+The ARP light blinks on the beat; the header shows the BPM and the grid. With a grid:
+- the synth's **DELAY TIME** (K6) goes in divisions of the beat (1/32 … 1/2, dotted and triplet ones too) and its
+  **LFO RATE** (K2) in cycles of 4 bars … 1/32; the screen names them
+- bank A's sudden moments (a brownout's sag, a clock drift's jump, a ghost's new vowel, a knock on the resonator,
+  MIMIC's answer) wait for the grid's next step
+
+Bank B follows the BPM always; its steps are the grid's, or 1/16 when the grid is OFF. The BPM and the grid start at
+120 and OFF.
 
 ### Bank C (synth): knobs K1–K8
 
@@ -67,33 +90,33 @@ Each bank has 8 **slots**, one a column: the knob, and the two pads under it.
 The slots run in order, FX A 1 → 8 then FX B 1 → 8, after the voice and its delay. Each effect's pads have its own
 colour; dim off, bright on.
 
-**Bank A — machine internals**
+**Bank A — free**
+
+| Slot | Effect | Knob | Lower pad (edge) | On the grid |
+|---|---|---|---|---|
+| 1 | GROUND HUM: 50 Hz mains ripple and buzz | level | loud hum, driven | — |
+| 2 | COIL WHINE: a thin tone that climbs with the load | load | screaming coils | — |
+| 3 | BROWNOUT: the voltage sags: level, brightness and pitch drop, recover | how often | blackout | a sag begins |
+| 4 | CLOCK DRIFT: the sample clock wanders | how far | two clocks fight | a jump |
+| 5 | VOCODER GHOST: three vowel formants wander: a machine trying to speak | babble | fast babble | a new vowel |
+| 6 | RESONATOR ROOM: the rack's metal cabinet rings with what plays | cabinet size | knocks on it | a knock |
+| 7 | BIT ROT: bits of the delay's memory flip: the echoes decay into dust | rot | the high bits too | — |
+| 8 | MIMIC: after a pause it plays your last phrase back once, a little wrong | mutation | again and again | its answer begins |
+
+**Bank B — tempo**
 
 | Slot | Effect | Knob | Lower pad (edge) |
 |---|---|---|---|
-| 1 | GROUND HUM: 50 Hz mains ripple and buzz | level | loud hum, driven |
-| 2 | COIL WHINE: a thin tone that climbs with the load | load | screaming coils |
-| 3 | BROWNOUT: the voltage sags: level, brightness and pitch drop, recover | how often | blackout |
-| 4 | FAN SHEAR: the sound chopped by fan blades that spin up and down | speed | the fan to a buzz |
-| 5 | EMI BLEED: a phone's "dit-didit" bursts; notes wake them | how often | constant bursts |
-| 6 | CLOCK DRIFT: the sample clock wanders | how far | two clocks fight |
-| 7 | PACKET LOSS: 10–40 ms packets dropped or sent twice | loss | the link collapses |
-| 8 | BUFFER UNDERRUN: the last moment repeats, shorter each time, to a buzz | how often | stuck |
+| 1 | GLITCH SCHEDULER: a slice a step: repeated, reversed, double speed or cut | chaos | every slice, half as long |
+| 2 | BUFFER UNDERRUN: on a step it sticks: the last step again, half as long each time (a roll), to a buzz | how often | stuck |
+| 3 | FAN SHEAR: fan blades chop it, turning with the beat (1/2 … 12 a beat) | blades a beat | the fan to a buzz |
+| 4 | PACKET LOSS: packets of a step (or half): dropped, or the last one sent again | loss | the link collapses |
+| 5 | DOPPLER PASS: it passes by every 4, 2, 1 or 1/2 bars | how often | it circles |
+| 6 | MARKOV ECHO: a second voice answers each note, on the steps, with what came after it in your playing | echoes | endless, every step |
+| 7 | EMI BLEED: a phone's "dit-didit" bursts on the steps; a note wakes them | how often | constant |
+| 8 | SHEPARD: echoes an eighth apart, each higher (right of the middle) or lower (left), forever | climb | steeper |
 
-**Bank B — the room and the mind**
-
-| Slot | Effect | Knob | Lower pad (edge) |
-|---|---|---|---|
-| 1 | VOCODER GHOST: three vowel formants wander: a machine trying to speak | babble | fast babble |
-| 2 | GLITCH SCHEDULER: slices repeated, reversed, sped up or cut, on a grid | chaos | every slice, shorter |
-| 3 | RESONATOR ROOM: the rack's metal cabinet rings with what plays | cabinet size | knocks on it |
-| 4 | DOPPLER PASS: the sound passes by again and again | passes | it circles fast |
-| 5 | BIT ROT: bits of the delay's memory flip: the echoes decay into dust | rot | the high bits too |
-| 6 | MARKOV ECHO: a second voice answers each note with what came after it in your playing | echoes | endless, faster |
-| 7 | MIMIC: after a pause it plays your last phrase back once, a little wrong | mutation | again and again |
-| 8 | SHEPARD: each echo higher (right of the middle) or lower (left), forever | climb | steeper |
-
-(The slots run A 1–8 then B 1–8, in signal order.)
+(Any effect can go in any slot: the top pad held while its knob turns. An effect keeps its kind wherever it is.)
 
 ## Faders (FADER BANK)
 
@@ -101,12 +124,12 @@ FADER BANK steps through **A → B → C** (its light: off on A, lit on B, blink
 
 | Fader | A | B | C |
 |---|---|---|---|
-| 1 | DELAY LEVEL | ENV (the filter envelope's amount and length) | LFO RATE |
-| 2 | CUTOFF | DETUNE (bottom: second oscillator off; up to an octave) | LFO INT (the LFO's amount) |
-| 3 | PAN | FX MIX (the effects' wet; 100 % at the top) | CUTOFF |
+| 1 | DELAY LEVEL | CUTOFF | LFO RATE |
+| 2 | ENV (the filter envelope's amount and length) | PAN (the middle: both sides whole) | LFO INT (the LFO's amount) |
+| 3 | DETUNE (bottom: second oscillator off; up to an octave) | FX MIX (the effects' wet; 100 % at the top) | CUTOFF |
 | 4 | MASTER in dB: bottom silent, then −60 … 0 | MASTER | DELAY FEEDBACK |
 
-C's faders are the synth's knobs too (K2, K3, K4, K7): the last one moved wins. After FADER BANK a fader **takes
+A is 0.1's faders. C's faders are the synth's knobs too (K2, K3, K4, K7): the last one moved wins. After FADER BANK a fader **takes
 over when it reaches or passes** its value (MOVE TO PICK UP until then); MASTER keeps its level while bank C's
 fader 4 is FEEDBACK.
 
@@ -132,12 +155,18 @@ fader 4 is FEEDBACK.
 
 ## Screen
 
-A Nokia's green LCD in a server rack. The output's waveform runs behind everything. The header: YANKI, the bank, the
+A Nokia's green LCD in a server rack. The header: YANKI, the bank, the
 note playing. Below: the bank (SYNTH: eight knob boxes; FX: eight slots with on / off, amount and how hard each
-works); a knob turned shows its value big for a moment. The footer: the master level, the pan, the fader bank and
-the audio's real load (CPU %; at 90 % or more it is drawn inverted and the log says so: nothing turns itself off). At the bottom the machine's log (notes, effects, faults, and
-now and then a line that should not be there); left alone for 8 s the log takes the screen. With effects on the
+works); a knob turned shows its value big for a moment. At the bottom the machine's log on the left and the output's
+waveform in a box on the right. The footer: the master level, the pan, the fader bank and
+the audio's real load (CPU %; at 90 % or more it is drawn inverted and the log says so: nothing turns itself off). The log tells notes, effects, faults, and now and then a line
+that should not be there; left alone for 8 s the log takes the left half of the screen and the waveform the right. With effects on the
 screen frays a little too. At power-on the rack boots: its lines, then the logo with its echoes.
+
+## Planned
+
+- **USB MIDI clock:** follow a clock from the computer (the BPM from it, "EXT" on the screen, back to YANKI's own
+  when it stops), and maybe send one.
 
 ## Not in this version
 

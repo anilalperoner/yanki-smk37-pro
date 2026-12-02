@@ -133,7 +133,7 @@ void yk_render(float *out, uint32_t n)
     uint32_t i;
     /* once a block: what the controls ask, in the engine's terms */
     float glide_k = P->glide < 0.01f ? 1.0f : 1.0f - fm_expf(-DT / (P->glide * P->glide * 1.5f + 0.001f));
-    float lfo_hz = 0.05f * fm_exp2f(P->lfo_rate * 9.64f);
+    float lfo_hz = P->lfo_hz > 0.0f ? P->lfo_hz : 0.05f * fm_exp2f(P->lfo_rate * 9.64f);
     float lfo_a = P->lfo_amt * P->lfo_amt;
     float lfo_pitch = P->lfo_to == YK_TO_PITCH ? lfo_a * 12.0f : 0.0f;
     float lfo_flt = P->lfo_to == YK_TO_FILTER ? lfo_a * 4.0f : 0.0f;
@@ -145,7 +145,8 @@ void yk_render(float *out, uint32_t n)
     float cut_tgt = P->cutoff * 9.8f + P->flt_throw;          /* octaves above 20 Hz */
     float pk = P->peak + P->peak_add;
     float K_tgt = 0.02f + fm_clampf(pk, 0.0f, 1.0f) * 2.23f;  /* past 2.0 (peak ~0.9) it oscillates */
-    float d_tgt = (0.02f + P->dly_time * P->dly_time * 1.30f) * YK_FS * P->time_mul;
+    float d_tgt = (P->dly_samples > 0.0f ? P->dly_samples : (0.02f + P->dly_time * P->dly_time * 1.30f) * YK_FS) *
+                  P->time_mul;
     float tone = 1.0f - fm_expf(-FM_TWO_PI * (6500.0f - 4200.0f * P->dly_time) * DT);
     float fbg = P->freeze ? 1.0f : P->fb_max ? 1.22f : P->dly_fb * 1.06f;
     float lvl_tgt = P->throw_on ? fm_maxf(P->dly_level, 0.9f) : P->dly_level;

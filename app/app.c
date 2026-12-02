@@ -20,7 +20,7 @@
 #include "dsp/yk.h"
 #include "dsp/fx.h"
 
-#define SET_MAGIC 0x594B4932u            /* "YKI2": the settings record */
+#define SET_MAGIC 0x594B4933u            /* "YKI3": the settings record (0.4: the slots ordered anew) */
 typedef struct {
     uint32_t magic;
     int16_t pw_lo, pw_c, pw_hi;          /* the pitch wheel as taught (SCALE + KNOB BANK x3); 0: not taught */
@@ -35,9 +35,30 @@ static const char *const KNOB_NAME[NKNOB] = {"PITCH", "LFO RATE", "LFO AMT", "CU
                                              "GLIDE"};
 static float knob[NKNOB] = {0.0f, 0.45f, 0.0f, 0.62f, 0.35f, 0.45f, 0.40f, 0.0f};   /* PITCH in semitones */
 
-/* the knob banks: A and B the effects' slots, C the synth (0.1's voice); C at power-on */
+/* the knob banks: A the free effects, B the tempo ones, C the synth (0.1's voice); C at power-on. The sound goes
+ * C -> A -> B: the voice, then the machine wears it, then the tempo cuts it all */
 enum { BANK_FXA, BANK_FXB, BANK_SYNTH, NBANK };
-static const char *const BANK_NAME[NBANK] = {"A MACHINE", "B ROOM+MIND", "C SYNTH"};
+static const char *const BANK_NAME[NBANK] = {"A FREE", "B TEMPO", "C SYNTH"};
+static const uint8_t SLOT_DEFAULT[FX_SLOTS] = {FX_HUM, FX_WHINE, FX_BROWNOUT, FX_DRIFT, FX_GHOST, FX_RESON, FX_BITROT,
+                                               FX_MIMIC, FX_GLITCH, FX_UNDERRUN, FX_FAN, FX_PACKET, FX_DOPPLER,
+                                               FX_MARKOV, FX_EMI, FX_SHEPARD};
+
+/* the tempo: ARP held, K8 the BPM, K7 the grid; ARP tapped, tap tempo. With a grid the delay time and the LFO's rate
+ * go in divisions of the beat, bank A's sudden things wait for its steps; bank B is on the BPM always */
+enum { GRID_OFF, NGRID = 7 };
+static const char *const GRID_NAME[NGRID] = {"OFF", "1/4", "1/8", "1/16", "1/32", "1/8T", "1/16T"};
+static const float GRID_BEATS[NGRID] = {0.0f, 1.0f, 0.5f, 0.25f, 0.125f, 1.0f / 3.0f, 1.0f / 6.0f};
+static float bpm = 120.0f;
+static uint8_t grid;
+#define NDLY 12
+static const char *const DLY_NAME[NDLY] = {"1/32", "1/16T", "1/16", "1/8T", "1/16.", "1/8", "1/4T", "1/8.", "1/4",
+                                           "1/2T", "1/4.", "1/2"};
+static const float DLY_BEATS[NDLY] = {0.125f, 1.0f / 6.0f, 0.25f, 1.0f / 3.0f, 0.375f, 0.5f, 2.0f / 3.0f, 0.75f, 1.0f,
+                                      4.0f / 3.0f, 1.5f, 2.0f};
+#define NLFO 8
+static const char *const LFO_NAME[NLFO] = {"4BAR", "2BAR", "1BAR", "1/2", "1/4", "1/8", "1/16", "1/32"};
+static const float LFO_BEATS[NLFO] = {16.0f, 8.0f, 4.0f, 2.0f, 1.0f, 0.5f, 0.25f, 0.125f};
+
 static uint8_t bank = BANK_SYNTH;
 
 /* the effects' slots: 0..7 FX A's columns, 8..15 FX B's */
@@ -47,14 +68,14 @@ static uint16_t slot_on;
 static float slot_ext[FX_SLOTS];
 static float fx_mix = 1.0f;              /* the effects' wet (fader bank 2, fader 3) */
 
-/* the faders: three banks (FADER BANK). A: D.LEVEL, CUTOFF, PAN, MASTER; B: ENV, DETUNE, FX MIX, MASTER;
+/* the faders: three banks (FADER BANK). A: D.LEVEL, ENV, DETUNE, MASTER (0.1's); B: CUTOFF, PAN, FX MIX, MASTER;
  * C: LFO RATE, LFO INT, CUTOFF, FEEDBACK (the synth's own: a fader and its knob are one value, the last moved wins) */
 enum { FV_DLVL, FV_CUT, FV_PAN, FV_ENV, FV_DET, FV_FXMIX, FV_LRATE, FV_LINT, FV_FB, FV_MASTER, NFV };
 static const char *const FV_NAME[NFV] = {"D.LEVEL", "CUTOFF", "PAN", "ENV", "DETUNE", "FX MIX", "LFO RATE", "LFO INT",
                                          "FEEDBACK", "MASTER"};
-static const uint8_t FADER_OF[3][4] = {{FV_DLVL, FV_CUT, FV_PAN, FV_MASTER}, {FV_ENV, FV_DET, FV_FXMIX, FV_MASTER},
+static const uint8_t FADER_OF[3][4] = {{FV_DLVL, FV_ENV, FV_DET, FV_MASTER}, {FV_CUT, FV_PAN, FV_FXMIX, FV_MASTER},
                                        {FV_LRATE, FV_LINT, FV_CUT, FV_FB}};
-static const char *const FBANK_NAME[3] = {"DLEVEL CUT PAN VOL", "ENV DETUNE FXMIX VOL", "RATE INT CUT FB"};
+static const char *const FBANK_NAME[3] = {"DLEVEL ENV DETUNE VOL", "CUT PAN FXMIX VOL", "RATE INT CUT FB"};
 static float fv[NFV] = {0.35f, 0.62f, 0.5f, 0.35f, 0.0f, 1.0f, 0.45f, 0.0f, 0.4f, 0.0f};
 static uint8_t fbank;
 static uint8_t f_armed[4] = {1, 1, 1, 1};   /* the fader moves its value (0: waits to pass it, after FADER BANK) */
@@ -143,8 +164,9 @@ static int16_t dly_buf[YK_DLY_LEN] PLAT_POOL;
 static int16_t fx_pool[FX_POOL_CELLS] PLAT_POOL;
 static float rbuf[APP_BLOCK], dbuf[APP_BLOCK];
 static volatile yk_params_t prm;         /* the UI's, read once a block */
-static volatile float fxp_amt[FX_SLOTS], fxp_ext[FX_SLOTS], fxp_mix = 1.0f, pan_l = 0.7071f, pan_r = 0.7071f;
+static volatile float fxp_amt[FX_SLOTS], fxp_ext[FX_SLOTS], fxp_mix = 1.0f, pan_l = 1.0f, pan_r = 1.0f;
 static volatile uint16_t fxp_on;
+static volatile float fxp_bpm = 120.0f, fxp_grid;
 static volatile uint8_t fxp_slot[FX_SLOTS], fxp_dirty = 1;
 static float gain_now;
 
@@ -199,6 +221,7 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
     }
     for (s = 0; s < FX_SLOTS; s++)
         fx_set(s, fxp_on >> s & 1u, fxp_amt[s], fxp_ext[s]);
+    fx_tempo(fxp_bpm, fxp_grid);
     while (done < n) {
         uint32_t m = n - done > APP_BLOCK ? APP_BLOCK : n - done;
         yk_render(rbuf, m);
@@ -241,6 +264,9 @@ static float fv_now(int w)               /* a fader value as it stands (a knob m
     int k = knob_of_fv(w);
     return k >= 0 ? knob[k] : fv[w];
 }
+
+static int dly_div(void) { return (int)(knob[KN_DTIME] * ((float)NDLY - 0.01f)); }
+static int lfo_div(void) { return (int)(knob[KN_LRATE] * ((float)NLFO - 0.01f)); }
 
 /* the UI's values into the engine's (the main loop; the render takes them once a block) */
 static void params_apply(void)
@@ -288,16 +314,23 @@ static void params_apply(void)
         p.oct += 2.0f;
     if (on >> PD_GLIDEMAX & 1u)
         p.glide = fm_maxf(p.glide, 0.6f);
+    if (grid != GRID_OFF) {             /* the tempo: the delay and the LFO in divisions of the beat */
+        float spb = 44100.0f * 60.0f / bpm;
+        p.dly_samples = fm_minf(DLY_BEATS[dly_div()] * spb, 60000.0f);
+        p.lfo_hz = bpm * (1.0f / 60.0f) / LFO_BEATS[lfo_div()];
+    }
     memcpy((void *)&prm, &p, sizeof p);
+    fxp_bpm = bpm;
+    fxp_grid = GRID_BEATS[grid];
     for (s = 0; s < FX_SLOTS; s++) {
         fxp_amt[s] = slot_amt[s];
         fxp_ext[s] = slot_ext[s];
     }
     fxp_on = slot_on;
     fxp_mix = fx_mix;
-    pan = fv[FV_PAN];                    /* equal power */
-    pan_l = fm_sin_turns((pan * 0.25f) + 0.25f);
-    pan_r = fm_sin_turns(pan * 0.25f);
+    pan = fv[FV_PAN];                    /* the middle: both sides whole (0.1's level); aside, the other one fades */
+    pan_l = fm_minf(2.0f * (1.0f - pan), 1.0f);
+    pan_r = fm_minf(2.0f * pan, 1.0f);
 }
 
 static void slots_to_engine(void)
@@ -316,7 +349,7 @@ void app_init(void)
         memset(&set, 0, sizeof set);
         set.magic = SET_MAGIC;
         for (s = 0; s < FX_SLOTS; s++)
-            set.slot_fx[s] = (uint8_t)s;
+            set.slot_fx[s] = SLOT_DEFAULT[s];
     }
     plat_smk_wheel_cal(set.pw_lo, set.pw_c, set.pw_hi);   /* (0: not taught, the wheel calibrates itself) */
     yk_init(dly_buf);
@@ -330,6 +363,22 @@ void app_init(void)
 static void settings_save(void) { plat_store_save(OBJ_SETTINGS, &set, sizeof set); }
 
 /* ------------------------------------------------------------------ text --- */
+static uint32_t text_len(const char *s)   /* (no string library on the device) */
+{
+    uint32_t n = 0;
+    while (s[n])
+        n++;
+    return n;
+}
+
+static char *text_chr(char *s, char c)
+{
+    for (; *s; s++)
+        if (*s == c)
+            return s;
+    return 0;
+}
+
 static void text_cat(char *d, const char *s)
 {
     while (*d)
@@ -380,6 +429,12 @@ static void note_name(int32_t note, char *b)
 
 static void knob_text(int k, char *t)
 {
+    if (grid != GRID_OFF && (k == KN_DTIME || k == KN_LRATE)) {   /* on the tempo: its division */
+        const char *d = k == KN_DTIME ? DLY_NAME[dly_div()] : LFO_NAME[lfo_div()];
+        t[0] = 0;
+        text_cat(t, d);
+        return;
+    }
     if (k == KN_PITCH) {
         int32_t c = (int32_t)(knob[k] * 10.0f + (knob[k] < 0.0f ? -0.5f : 0.5f));
         t[0] = 0;
@@ -491,7 +546,10 @@ static struct {
     uint32_t boot_ms;
     uint8_t booted;
     uint8_t runaway;
-} ui = {{{0}}, 0u, 1u, -1, 0u, 0u, 0u, 0u, 0u, 0u, 0, 0, 0u, 0u, 0u, 0u, 0u, 0u, 0u};
+    uint8_t arp_held, arp_used;          /* ARP held (the tempo's knobs); a knob turned while it was */
+    uint8_t ntap;
+    uint32_t tap[4];
+} ui;
 
 void app_say(const char *a, const char *b)
 {
@@ -543,6 +601,25 @@ static void knobs(uint32_t now)
         if (!d)
             continue;
         touched();
+        if (ui.arp_held && (k == 7 || k == 6)) {   /* ARP held: K8 the BPM, K7 the grid */
+            char t[16];
+            ui.arp_used = 1u;
+            if (k == 7) {
+                float st = ui.shift ? 0.1f : now - knob_t_last[k] < 40u ? 5.0f : 1.0f;
+                bpm = fm_clampf(bpm + (float)d * st, 40.0f, 240.0f);
+                if (!ui.shift)
+                    bpm = fm_floorf(bpm + 0.5f);
+                tenths_text((int32_t)(bpm * 10.0f + 0.5f), t);
+                app_say("BPM", t);
+            } else {
+                grid = (uint8_t)clamp((int)grid + (d > 0 ? 1 : -1), 0, NGRID - 1);
+                app_say("GRID", GRID_NAME[grid]);
+                log_put("grid ", GRID_NAME[grid], grid ? " locked" : " released");
+            }
+            knob_t_last[k] = now;
+            ui.redraw = 1;
+            continue;
+        }
         as_synth = bank == BANK_SYNTH || ui.kb_held;
         if (ui.kb_held)
             ui.kb_used = 1u;
@@ -753,6 +830,31 @@ static void buttons(void)
         app_say("DELAY", "CLEARED");
         log_put("buffers flushed", "", "");
     }
+    /* ARP: held, the tempo's knobs (K8 BPM, K7 GRID); tapped, tap tempo (the time between taps) */
+    if (e >> PLAT_SMK_ARP & 1u) {
+        ui.arp_held = 1u;
+        ui.arp_used = 0u;
+    }
+    if (rel >> PLAT_SMK_ARP & 1u && ui.arp_held) {
+        uint32_t now = plat_ms();
+        ui.arp_held = 0u;
+        if (!ui.arp_used) {
+            if (ui.ntap && now - ui.tap[(ui.ntap - 1u) & 3u] > 2000u)
+                ui.ntap = 0u;            /* (a long pause: a new count) */
+            ui.tap[ui.ntap & 3u] = now;
+            ui.ntap++;
+            if (ui.ntap >= 2u) {
+                uint32_t n = ui.ntap < 4u ? ui.ntap : 4u, span = ui.tap[(ui.ntap - 1u) & 3u] - ui.tap[(ui.ntap - n) & 3u];
+                char tb[16];
+                bpm = fm_clampf(60000.0f * (float)(n - 1u) / (float)span, 40.0f, 240.0f);
+                bpm = fm_floorf(bpm * 10.0f + 0.5f) * 0.1f;
+                tenths_text((int32_t)(bpm * 10.0f + 0.5f), tb);
+                app_say("TAP BPM", tb);
+            } else {
+                app_say("TAP", "AGAIN");
+            }
+        }
+    }
     if (e >> PLAT_SMK_FADER_BANK & 1u) {
         fbank = (uint8_t)((fbank + 1u) % 3u);
         f_armed[0] = f_armed[1] = f_armed[2] = f_armed[3] = 0u;
@@ -907,6 +1009,11 @@ static void lights(uint32_t now)
         lit |= 1u << PLAT_SMK_PLAY;
     if (bank != BANK_SYNTH || ((now >> 9) & 1u))   /* KNOB BANK: lit on the FX banks, a slow blink on SYNTH */
         lit |= 1u << PLAT_SMK_KNOB_BANK;
+    {   /* ARP: a light on each beat (held: lit) */
+        float b = fx_beat();
+        if (ui.arp_held || b - fm_floorf(b) < 0.12f)
+            lit |= 1u << PLAT_SMK_ARP;
+    }
     if (fbank == 1u || (fbank == 2u && ((now >> 9) & 1u)))   /* FADER BANK: off A, lit B, blinking C */
         lit |= 1u << PLAT_SMK_FADER_BANK;
     plat_smk_leds(lit);
@@ -991,12 +1098,14 @@ static void bar(int32_t x, int32_t y, int32_t w, int32_t h, float v, uint16_t c)
         cv_rect(x + 1, y + 1, f, h - 2, c);
 }
 
-/* the scope behind: the newest 240 points from a rising zero crossing (it stands still on a steady note) */
-static void scope_draw(int32_t y_mid, int32_t amp, int32_t y_top, int32_t h)
+/* the scope in a box: the newest output from a rising zero crossing (it stands still on a steady note) */
+static void scope_box(int32_t x0, int32_t y0, int32_t w, int32_t h)
 {
-    int8_t pts[240];
-    uint32_t w = scope_w, start = w - 240u - 400u, i, trig = start;
-    int32_t prev = 0;
+    uint32_t wr = scope_w, start = wr - 480u - 400u, i, trig = start;
+    int32_t prev = 0, mid = y0 + h / 2, amp = h / 2 - 3;
+    cv_rect(x0, y0, w, h, C_GLASS);
+    bar(x0, y0, w, h, 0.0f, C_INK);
+    cv_rect(x0 + 1, mid, w - 2, 1, C_TRACE);         /* (the zero line) */
     for (i = 0; i < 400u; i++) {
         int8_t a = scope[(start + i) & (SCOPE_N - 1u)], b = scope[(start + i + 1u) & (SCOPE_N - 1u)];
         if (a < 0 && b >= 0) {
@@ -1004,17 +1113,11 @@ static void scope_draw(int32_t y_mid, int32_t amp, int32_t y_top, int32_t h)
             break;
         }
     }
-    for (i = 0; i < 240u; i++)
-        pts[i] = scope[(trig + i) & (SCOPE_N - 1u)];
-    for (i = 0; i < 240u; i++) {
-        int32_t y = y_mid - (int32_t)pts[i] * amp / 120;
-        if (y < y_top)
-            y = y_top;
-        if (y > y_top + h - 1)
-            y = y_top + h - 1;
+    for (i = 0; i < (uint32_t)(w - 4); i++) {        /* 480 samples (22 ms) across the box */
+        int32_t y = mid - (int32_t)scope[(trig + i * 480u / (uint32_t)(w - 4)) & (SCOPE_N - 1u)] * amp / 120;
         if (i) {
             int32_t a = prev < y ? prev : y, b = prev < y ? y : prev;
-            cv_rect((int32_t)i, a, 1, b - a + 1, C_TRACE);
+            cv_rect(x0 + 2 + (int32_t)i, a, 1, b - a + 1, C_INK);
         }
         prev = y;
     }
@@ -1055,7 +1158,18 @@ static void header(uint32_t now)
     int32_t x;
     cv_rect(0, 0, 240, 22, C_INK);
     x = px_text(5, 4, 2, "YANKI", C_GLASS);
-    cv_text(x + 8, 5, &FONT_XS, BANK_NAME[bank], C_GLASS);
+    cv_text(x + 6, 5, &FONT_XS, BANK_NAME[bank], C_GLASS);
+    {   /* the tempo: BPM and grid (the beat lights its dot) */
+        float b = fx_beat();
+        tenths_text((int32_t)(bpm * 10.0f + 0.5f), t);
+        if (text_len(t) > 2u && t[text_len(t) - 1u] == '0' && t[text_len(t) - 2u] == '.')
+            t[text_len(t) - 2u] = 0;     /* (whole BPM: no .0) */
+        text_cat(t, " ");
+        text_cat(t, GRID_NAME[grid]);
+        cv_text(126, 5, &FONT_XS, t, C_GLASS);
+        if (b - fm_floorf(b) < 0.15f)
+            cv_rect(118, 9, 4, 4, C_GLASS);
+    }
     if (note_now >= 0) {
         note_name(note_now, t);
         px_text(235 - px_w(2, t), 4, 2, t, C_GLASS);
@@ -1091,7 +1205,20 @@ static void synth_body(int32_t y0, uint32_t now)
             bar(x - 1, y - 1, 56, 47, 0.0f, C_INK);
         cv_text(x + 2, y + 1, &FONT_XS, KNOB_NAME[i], fg);
         knob_text(i, t);
-        px_text(x + 3, y + 16, 2, t, fg);
+        if (i == KN_PITCH) {             /* semitones big, the tenth small beside them (it fits the box) */
+            char *dot = text_chr(t, '.');
+            if (dot) {
+                if (dot[1] != '0')       /* (a tenth: small, after the semitones) */
+                    cv_text(x + 3 + px_w(2, "0") * (int32_t)(dot - t) + 2 * (int32_t)(dot - t), y + 22, &FONT_XS, dot,
+                            fg);
+                *dot = 0;
+            }
+            px_text(x + 3, y + 16, 2, t, fg);
+        } else if (px_w(2, t) > 50) {    /* (a long division: the plain font) */
+            cv_text(x + 3, y + 17, &FONT_S, t, fg);
+        } else {
+            px_text(x + 3, y + 16, 2, t, fg);
+        }
         bar(x + 2, y + 36, 50, 6, i == KN_PITCH ? (knob[i] + 24.0f) / 48.0f : knob[i], fg);
     }
 }
@@ -1100,14 +1227,14 @@ static void fx_body(int32_t y0, uint32_t now)
 {
     int c, base = (bank - BANK_FXA) * 8;
     char t[16];
-    cv_text(6, y0 + 1, &FONT_XS, bank == BANK_FXA ? "MACHINE INTERNALS" : "THE ROOM AND THE MIND", C_INK);
+    cv_text(6, y0 + 1, &FONT_XS, bank == BANK_FXA ? "FREE: THEIR OWN TIME, ON THE GRID" : "TEMPO: ON THE BPM", C_INK);
     for (c = 0; c < 8; c++) {
         int slot = base + c, f = set.slot_fx[slot], ready = fx_ready(f);
-        int32_t y = y0 + 16 + c * 14;
+        int32_t y = y0 + 15 + c * 13;
         int sel = ui.big == c && ui.big_bank == bank && now < ui.big_until + 600u;
         uint16_t fg = sel ? C_GLASS : C_INK;
         if (sel)
-            cv_rect(2, y - 1, 236, 14, C_INK);
+            cv_rect(2, y - 1, 236, 13, C_INK);
         t[0] = (char)('1' + c);
         t[1] = ' ';
         t[2] = 0;
@@ -1229,11 +1356,10 @@ static void draw(uint32_t now)
     uint32_t idle = now - ui.last_touch > 8000u, gl = glitch_level();
     int big = ui.big >= 0 && now < ui.big_until;
     cv_begin(240, 240, C_GLASS);
-    /* behind everything: the output's scope (larger when idle) */
-    scope_draw(idle ? 118 : 112, idle ? 80 : 48, 22, idle ? 196 : 180);
     header(now);
-    if (idle) {                          /* nothing touched for 8 s: the machine's log takes the screen */
-        log_lines(48, 11u);
+    if (idle) {                          /* left alone 8 s: the terminal on the left, the scope on the right */
+        log_lines(28, 14u);
+        scope_box(140, 26, 98, 190);
     } else {
         if (big)
             big_body(26);
@@ -1241,7 +1367,8 @@ static void draw(uint32_t now)
             synth_body(24, now);
         else
             fx_body(24, now);
-        log_lines(148 + 8, 4u);
+        log_lines(150, 5u);              /* the terminal and the scope side by side at the bottom */
+        scope_box(146, 146, 92, 70);
     }
     if (now < ui.msg_until && !big) {    /* a message: one line under the header, for a moment */
         char t[52];
@@ -1263,11 +1390,12 @@ static void draw(uint32_t now)
 void app_ui_init(void)
 {
     lcd_fill(0, 0, 240, 240, C_GLASS);
+    ui.big = -1;
     ui.boot_ms = plat_ms();
     ui.last_touch = ui.boot_ms;
     ui.booted = 0u;
     ui.redraw = 1;
-    log_put("yanki 0.3 up", "", "");
+    log_put("yanki 0.4 up", "", "");
 }
 
 void app_frame(void)
@@ -1361,6 +1489,10 @@ int app_expect(const char *what, int *got)
         *got = set.pw_c;
     else if (!strcmp(what, "runaway"))
         *got = ui.runaway;
+    else if (!strcmp(what, "bpm"))           /* x10 */
+        *got = (int)(bpm * 10.0f + 0.5f);
+    else if (!strcmp(what, "grid"))
+        *got = grid;
     else if (!strcmp(what, "logs"))
         *got = (int)log_count;
     else
